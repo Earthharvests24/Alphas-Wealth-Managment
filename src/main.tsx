@@ -161,7 +161,7 @@ function App() {
   }, [])
   if (!supabase) {
     return <div className="center"><div className="card login"><h2>Backend not connected</h2>
-      <p>Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY, then rebuild.</p></div></div>
+      <p>Link this project to Supabase, or set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY, then redeploy.</p></div></div>
   }
   if (session === undefined) return <div className="center"><p>Loading…</p></div>
   return session ? <Shell key={session.user.id} /> : <Login />
