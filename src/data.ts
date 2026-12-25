@@ -1,0 +1,91 @@
+import { createClient } from '@supabase/supabase-js'
+
+const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
+const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
+
+// PKCE keeps sign-in tokens out of the URL hash, which the app uses for navigation.
+export const supabase = url && key ? createClient(url, key, { auth: { flowType: 'pkce' } }) : null
+
+export type AssetClass = 'mutual_fund' | 'stock' | 'ppf_epf' | 'gold' | 'cash' | 'other'
+export type Holding = {
+  id: number; name: string; asset_class: AssetClass; account: string; invested: number; value: number
+  short_term_gain: number | null; one_year_return: number | null; deposited_this_fy: number | null
+  matures_on: string | null; is_sample: boolean
+}
+export type Sale = { id: number; asset: string; asset_class: AssetClass; account: string; bought_on: string | null; sold_on: string; gain: number; term: 'short' | 'long'; is_sample: boolean }
+export type Point = { on_date: string; value: number }
+export type Period = { id: number; kind: 'month' | 'quarter' | 'year'; starts_on: string; label: string; new_money: number | null; invested: number | null; end_value: number | null; return_pct: number | null; benchmark_pct: number | null }
+export type Policy = { id: number; name: string; kind: string; cover: number; annual_premium: number; due_note: string | null }
+export type Goal = { id: number; name: string; on_track: boolean; note: string | null }
+export type Reminder = { id: number; due_on: string; body: string }
+export type Stats = { xirr: number | null; benchmark_xirr: number | null }
+export type ImportLog = { id: number; source: string; imported_on: string; row_count: number; is_sample: boolean }
+
+export type Portfolio = {
+  holdings: Holding[]; sales: Sale[]; points: Point[]; periods: Period[]; policies: Policy[]
+  goals: Goal[]; reminders: Reminder[]; stats: Stats | null; imports: ImportLog[]
+}
+
+export async function loadPortfolio(): Promise<Portfolio> {
+  const db = supabase!
+  async function all<T>(table: string, order: string, ascending = true): Promise<T[]> {
+    // The API returns at most 1,000 rows per request, so page through.
+    const rows: T[] = []
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from(table).select('*').order(order, { ascending }).order('user_id').range(from, from + 999)
+      if (error) throw new Error(error.message)
+      rows.push(...(data as T[]))
+      if (data.length < 1000) return rows
+    }
+  }
+  const [holdings, sales, points, periods, policies, goals, reminders, stats, imports] = await Promise.all([
+    all<Holding>('holdings', 'id'), all<Sale>('sales', 'id'), all<Point>('net_worth_points', 'on_date'),
+    all<Period>('period_reports', 'id'), all<Policy>('policies', 'id'), all<Goal>('goals', 'id'),
+    all<Reminder>('reminders', 'id'), all<Stats>('portfolio_stats', 'user_id'), all<ImportLog>('imports', 'id', false),
+  ])
+  periods.sort((a, b) => a.starts_on.localeCompare(b.starts_on))
+  reminders.sort((a, b) => a.due_on.localeCompare(b.due_on))
+  return { holdings, sales, points, periods, policies, goals, reminders, stats: stats[0] ?? null, imports }
+}
+
+// ---------- Calculations ----------
+
+export const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((t, r) => t + f(r), 0)
+
+/** Financial year (April to March) as its starting calendar year. */
+export const fyOf = (iso: string) => { const [y, m] = iso.split('-').map(Number); return m >= 4 ? y : y - 1 }
+
+export const localToday = () => new Date().toLocaleDateString('en-CA')
+
+export function asOf(p: Portfolio) { return p.points.at(-1)?.on_date ?? localToday() }
+
+export const LTCG_EXEMPTION = 125000
+
+/** Listed equity and equity funds: 20% short term, 12.5% long term above the exemption, plus 4% cess. */
+export function capitalGains(sales: Sale[], fy: number) {
+  const rows = sales.filter(s => fyOf(s.sold_on) === fy)
+  const short = sum(rows.filter(s => s.term === 'short'), s => s.gain)
+  const long = sum(rows.filter(s => s.term === 'long'), s => s.gain)
+  // Short-term losses can reduce long-term gains; long-term losses only reduce long-term gains.
+  const taxableShort = Math.max(0, short)
+  const taxableLong = Math.max(0, long + Math.min(0, short) - LTCG_EXEMPTION)
+  const tax = (taxableShort * 0.2 + taxableLong * 0.125) * 1.04
+  const used = Math.min(LTCG_EXEMPTION, Math.max(0, long + Math.min(0, short)))
+  return { rows, short, long, tax, exemptionUsed: used, exemptionLeft: LTCG_EXEMPTION - used }
+}
+
+// ---------- Formatting ----------
+
+export const rupees = (n: number) => `${n < 0 ? '−' : ''}₹${Math.round(Math.abs(n)).toLocaleString('en-IN')}`
+export const signed = (n: number) => (n > 0 ? '+' : '') + rupees(n)
+const trim = (n: number, d: number) => n.toFixed(d).replace(/\.0+$/, '')
+export const short = (n: number) => {
+  const a = Math.abs(n), s = n < 0 ? '−' : ''
+  return a >= 1e7 ? `${s}₹${trim(a / 1e7, 2).replace(/(\.\d)0$/, '$1')} Cr` : a >= 1e5 ? `${s}₹${(a / 1e5).toFixed(1)} L` : rupees(n)
+}
+export const pct = (n: number, d = 1, sign = true) => `${n < 0 ? '−' : sign && n > 0 ? '+' : ''}${Math.abs(n).toFixed(d)}%`
+const at = (iso: string) => new Date(iso + 'T00:00:00')
+export const day = (iso: string) => at(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+export const fullDay = (iso: string) => at(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+export const month = (iso: string) => at(iso).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+export const fyLabel = (fy: number) => `FY ${fy}–${String(fy + 1).slice(2)}`

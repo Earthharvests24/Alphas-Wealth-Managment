@@ -1,0 +1,123 @@
+import Papa from 'papaparse'
+import readXlsx from 'read-excel-file/browser'
+
+export type HoldingRow = { name: string; units: number | null; invested: number; value: number }
+export type SaleRow = { asset: string; bought_on: string | null; sold_on: string; gain: number; term: 'short' | 'long' }
+export type Parsed<T> = { rows: T[]; skipped: number }
+
+type Cell = string | number | boolean | Date | null | undefined
+type Grid = Cell[][]
+
+async function readGrids(file: File): Promise<Grid[]> {
+  if (/\.csv$/i.test(file.name)) return [Papa.parse<string[]>(await file.text(), { skipEmptyLines: true }).data]
+  if (/\.xlsx$/i.test(file.name)) {
+    return (await readXlsx(file)).map(s => s.data as Grid)
+  }
+  throw new Error('Use a .csv or .xlsx file. If you have .xls or PDF, open it and save it as .xlsx or CSV first.')
+}
+
+const text = (c: Cell) => (c == null ? '' : String(c).trim())
+const norm = (c: Cell) => text(c).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+export function num(c: Cell): number | null {
+  if (typeof c === 'number') return c
+  const s = text(c).replace(/₹|rs\.?|inr|,|\s/gi, '')
+  const neg = /^\(.*\)$/.test(s)
+  const v = s.replace(/[()]/g, '').replace('−', '-')
+  return v === '' || Number.isNaN(Number(v)) ? null : neg ? -Number(v) : Number(v)
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+/** Indian statements write day first. */
+export function date(c: Cell): string | null {
+  if (c instanceof Date) return c.toISOString().slice(0, 10)
+  const s = text(c)
+  let y = 0, m = 0, d = 0, r: RegExpMatchArray | null
+  if ((r = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) [y, m, d] = [+r[1], +r[2], +r[3]]
+  else if ((r = s.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{2,4})/))) [d, m, y] = [+r[1], +r[2], +r[3]]
+  else if ((r = s.match(/^(\d{1,2})[-/ ]([a-z]{3})[a-z]*[-/ ,]+(\d{2,4})/i))) [d, m, y] = [+r[1], MONTHS.indexOf(r[2].toLowerCase()) + 1, +r[3]]
+  if (y < 100) y += 2000
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return m && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null
+}
+
+type Fields = Record<string, RegExp[]>
+
+/** Statements open with account details, so look for the first row that holds every required heading. */
+function findTable(grids: Grid[], fields: Fields, required: string[][]) {
+  for (const grid of grids) {
+    for (let i = 0; i < Math.min(grid.length, 60); i++) {
+      const heads = grid[i].map(norm)
+      const cols: Record<string, number> = {}
+      for (const [field, patterns] of Object.entries(fields)) {
+        for (const p of patterns) {
+          const c = heads.findIndex(h => p.test(h))
+          if (c >= 0) { cols[field] = c; break }
+        }
+      }
+      if (required.every(options => options.some(f => f in cols))) return { cols, body: grid.slice(i + 1) }
+    }
+  }
+  return null
+}
+
+const isTotal = (name: string) => /^(grand )?(sub ?)?total\b/i.test(name)
+
+export async function parseHoldings(file: File): Promise<Parsed<HoldingRow>> {
+  const table = findTable(await readGrids(file), {
+    name: [/^(stock|scheme|fund|company|security|scrip) ?name$/, /^(stock|scheme|fund|company|security|scrip|symbol|name)$/, /^stock symbol$/],
+    units: [/^(quantity|qty|units|total quantity|balance units)$/, /^(qty|quantity|units)\b/],
+    avg: [/^(average|avg)\b.*(price|cost|nav|value)?/],
+    invested: [/^invested( value| amount)?$/, /^(buy value|value at cost|investment value|cost value|total cost)$/],
+    price: [/^(current|closing|market|last)( market)? (price|nav)$/, /^(cmp|ltp|nav)$/],
+    value: [/^(current|closing|market|present)( market)? value$/, /^value at (market|current|closing) price$/, /^value$/],
+  }, [['name'], ['value', 'price'], ['invested', 'avg']])
+  if (!table) throw new Error('No holdings table found. The file needs columns for name, invested or average cost, and current value.')
+  const { cols, body } = table
+  const rows: HoldingRow[] = []
+  let skipped = 0
+  for (const r of body) {
+    const name = text(r[cols.name])
+    if (!name || isTotal(name)) continue
+    const units = num(r[cols.units])
+    const per = (c: number) => { const v = num(r[c]); return v == null || units == null ? null : v * units }
+    const value = num(r[cols.value]) ?? per(cols.price)
+    const invested = num(r[cols.invested]) ?? per(cols.avg)
+    if (value == null || invested == null || value < 0 || invested < 0) { skipped++; continue }
+    if (value === 0 && !units) continue
+    rows.push({ name, units, invested, value })
+  }
+  if (!rows.length) throw new Error('The table was found, but no rows could be read.')
+  return { rows, skipped }
+}
+
+export async function parseSales(file: File): Promise<Parsed<SaleRow>> {
+  const table = findTable(await readGrids(file), {
+    asset: [/^(stock|scheme|fund|company|security|scrip) ?name$/, /^(stock|scheme|fund|company|security|scrip|symbol|name)$/, /^stock symbol$/],
+    bought: [/^(buy|purchase|purchased|acquisition) date$/, /^date of (purchase|acquisition)$/],
+    sold: [/^(sell|sale|sold|redeem|redemption) date$/, /^date of (sale|redemption|transfer)$/],
+    gain: [/^(realised|realized) (p l|profit|gain|pnl)/, /^(profit|gain)( or)? loss$/, /^(p l|pnl|gain|profit|capital gain)$/],
+    st: [/^(short term|stcg)\b/],
+    lt: [/^(long term|ltcg)\b/],
+  }, [['asset'], ['sold'], ['gain', 'st', 'lt']])
+  if (!table) throw new Error('No sales table found. The file needs columns for name, sell date, and gain or profit.')
+  const { cols, body } = table
+  const rows: SaleRow[] = []
+  let skipped = 0
+  for (const r of body) {
+    const asset = text(r[cols.asset])
+    if (!asset || isTotal(asset)) continue
+    const sold_on = date(r[cols.sold]), bought_on = date(r[cols.bought])
+    const st = num(r[cols.st]), lt = num(r[cols.lt])
+    const gain = num(r[cols.gain]) ?? (st != null || lt != null ? (st ?? 0) + (lt ?? 0) : null)
+    const term = lt ? 'long' : st ? 'short' : sold_on && bought_on ? (heldOverAYear(bought_on, sold_on) ? 'long' : 'short') : null
+    if (!sold_on || gain == null || !term) { skipped++; continue }
+    rows.push({ asset, bought_on, sold_on, gain, term })
+  }
+  if (!rows.length) throw new Error('The table was found, but no rows could be read.')
+  return { rows, skipped }
+}
+
+export function heldOverAYear(bought: string, sold: string) {
+  return sold > `${+bought.slice(0, 4) + 1}${bought.slice(4)}`
+}
