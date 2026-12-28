@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import {
-  asOf, capitalGains, comingUp, day, fullDay, fyLabel, fyOf, LTCG_EXEMPTION, month, pct, recordNoSales, rupees, short, signed, sum, supabase,
+  accountLabel, asOf, capitalGains, comingUp, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
 } from './data'
 import { parseHoldings, parseSales, type Covers } from './statements'
@@ -11,7 +11,7 @@ const CLASSES: Record<AssetClass, { label: string; one: string; color: string }>
   ppf_epf: { label: 'PPF and EPF', one: 'Government scheme', color: '#F4A98B' },
   gold: { label: 'Gold', one: 'Gold', color: '#E4B85C' },
   cash: { label: 'Cash and FDs', one: 'Cash', color: '#6F8FA8' },
-  other: { label: 'Other', one: 'Other', color: '#D5D0C2' },
+  other: { label: 'Insurance and other', one: 'Other', color: '#D5D0C2' },
 }
 const tone = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '')
 type Tone = 'good' | 'warn' | 'bad'
@@ -85,8 +85,8 @@ export function Overview({ p }: { p: Portfolio }) {
   const tax = capitalGains(p.sales, fyOf(asOf(p)))
   const topStock = named.find(h => h.asset_class === 'stock')
   const stockShare = topStock ? (topStock.value / total) * 100 : 0
-  const health = p.policies.filter(x => x.kind === 'health')
-  const cover = sum(health, x => x.cover)
+  const health = p.policies.filter(x => healthCover(x) > 0)
+  const cover = sum(health, healthCover)
   const upcoming = comingUp(p)
 
   const classes = (Object.keys(CLASSES) as AssetClass[])
@@ -119,13 +119,13 @@ export function Overview({ p }: { p: Portfolio }) {
         </section>
 
         <section id="assets" className="card">
-          <div className="split" style={{ marginBottom: 12 }}><h2>Your assets</h2><span className="small">Largest holdings across every account</span></div>
+          <div className="split" style={{ marginBottom: 12 }}><h2>Your assets</h2><span className="tabs"><a className="more" href="#/equity">All equity</a><a className="more" href="#/mutual-funds">All mutual funds</a></span></div>
           <div className="scroll"><table style={{ minWidth: 540 }}>
             <thead><tr><th>Asset</th><th>Account</th><th className="r">1Y return</th><th className="r">Value</th></tr></thead>
             <tbody>
               {top.map(h => <tr key={h.id}>
-                <td><span className="name">{h.name}</span><br /><span className="small">{CLASSES[h.asset_class].one}</span></td>
-                <td>{h.account}</td>
+                <td><span className="name">{h.name}</span><br /><span className="small">{isPolicyValue(h) ? 'Policy value' : CLASSES[h.asset_class].one}</span></td>
+                <td>{accountLabel(h)}</td>
                 <td className={`r ${h.asset_class === 'ppf_epf' ? '' : tone(h.one_year_return ?? 0)}`}>{h.one_year_return == null ? '—' : pct(h.one_year_return, 1, h.asset_class !== 'ppf_epf')}</td>
                 <td className="r name">{short(h.value)}</td>
               </tr>)}
@@ -189,9 +189,10 @@ export function Overview({ p }: { p: Portfolio }) {
 
         <section id="insurance" className="card">
           <div className="split"><h2>Insurance</h2>{p.policies.length > 0 && <span className="small">{rupees(sum(p.policies, x => x.annual_premium))} premium a year</span>}</div>
+          {p.policies.length > 0 && <p className="sub">Life cover {short(sum(p.policies, lifeCover))} · Health cover {short(cover)}</p>}
           {p.policies.length ? <table style={{ marginTop: 10 }}><tbody>{p.policies.map(x => <tr key={x.id}>
-            <td><span className="name">{x.name}</span><br /><span className="small">{x.due_note}</span></td>
-            <td className="r"><span className="name">{short(x.cover)}</span><br /><span className="small">{rupees(x.annual_premium)} a year</span></td>
+            <td><span className="name">{x.name}</span><br /><span className="small">{x.due_note}{policyValue(p, x.id) && <>{x.due_note && <br />}Worth {short(policyValue(p, x.id)!.value)} today</>}</span></td>
+            <td className="r"><span className="name">{coverText(x)}</span><br /><span className="small">{rupees(x.annual_premium)} a year</span></td>
           </tr>)}</tbody></table> : <p className="empty">No policies recorded.</p>}
           <a className="more" style={{ display: 'inline-block', marginTop: 12 }} href="#/insurance">Add or update</a>
         </section>
@@ -210,7 +211,7 @@ export function Overview({ p }: { p: Portfolio }) {
 export function CapitalGains({ p }: { p: Portfolio }) {
   const fy = fyOf(asOf(p))
   const g = capitalGains(p.sales, fy)
-  const taxed = p.holdings.filter(h => h.asset_class !== 'ppf_epf')
+  const taxed = p.holdings.filter(h => h.asset_class !== 'ppf_epf' && !isPolicyValue(h))
   const unrealised = sum(taxed, h => h.value - h.invested)
   const knowsTerm = taxed.every(h => h.short_term_gain != null)
   const shortPart = sum(taxed, h => h.short_term_gain ?? 0)
@@ -232,7 +233,7 @@ export function CapitalGains({ p }: { p: Portfolio }) {
           <div className="tile peach"><div className="t">Short-term gains</div><div className="big">{rupees(g.short)}</div>Taxed at 20%: {rupees(Math.max(0, g.short) * 0.2)}</div>
           <div className="tile"><div className="t">Long-term gains</div><div className="big">{rupees(g.long)}</div>{g.exemptionLeft > 0 ? 'Under' : 'Above'} the ₹1.25 L yearly exemption</div>
           <div className="tile peach"><div className="t">Estimated tax so far</div><div className="big">{rupees(g.tax)}</div>Includes 4% cess. Excludes surcharge and earlier years' losses</div>
-          <div className="tile"><div className="t">Unrealised gains</div><div className="big">{short(unrealised)}</div>{knowsTerm ? `${short(unrealised - shortPart)} long term, ${short(shortPart)} short term` : 'Across everything except PPF and EPF'}</div>
+          <div className="tile"><div className="t">Unrealised gains</div><div className="big">{short(unrealised)}</div>{knowsTerm ? `${short(unrealised - shortPart)} long term, ${short(shortPart)} short term` : 'Excludes PPF, EPF and insurance'}</div>
         </div>
 
         <section className="card">

@@ -4,12 +4,14 @@ import type { Session } from '@supabase/supabase-js'
 import { asOf, day, fullDay, fyLabel, fyOf, loadPortfolio, supabase, type Portfolio } from './data'
 import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pages'
 import { InsurancePage, PpfPage } from './accounts'
+import { HoldingsPage } from './holdings'
 import { ManagePage } from './manage'
 import './styles.css'
 
 const NAV: [string, string, ReactNode][] = [
   ['overview', 'Overview', <path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />],
-  ['overview/assets', 'Holdings', <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />],
+  ['equity', 'Equity', <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />],
+  ['mutual-funds', 'Mutual funds', <><circle cx="12" cy="12" r="9" /><path d="M12 3v9l6.5 6" /></>],
   ['ppf', 'PPF and EPF', <path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18" />],
   ['insurance', 'Insurance', <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />],
   ['capital-gains', 'Capital gains', <><path d="M19 5L5 19" /><circle cx="7" cy="7" r="2" /><circle cx="17" cy="17" r="2" /></>],
@@ -21,6 +23,8 @@ const NAV: [string, string, ReactNode][] = [
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
   'overview': { title: 'Wealth overview', sub: 'Equity, mutual funds, PPF and insurance in one place.', view: p => <Overview p={p} /> },
+  'equity': { title: 'Equity', sub: 'Every stock and exchange-traded fund you hold, and how each one is doing.', view: p => <HoldingsPage key="stock" p={p} cls="stock" /> },
+  'mutual-funds': { title: 'Mutual funds', sub: 'Every fund you hold, and how each one is doing.', view: p => <HoldingsPage key="mutual_fund" p={p} cls="mutual_fund" /> },
   'ppf': { title: 'PPF and EPF', sub: 'Add each account from its passbook, and update the balance when it changes.', view: (p, reload) => <PpfPage p={p} reload={reload} /> },
   'insurance': { title: 'Insurance', sub: 'Keep your life, health and other policies in one place.', view: (p, reload) => <InsurancePage p={p} reload={reload} /> },
   'capital-gains': { title: 'Capital gains', sub: 'Realised and unrealised gains, tax estimate and ways to lower it.', view: p => <CapitalGains p={p} /> },
@@ -103,7 +107,7 @@ function Shell() {
           <div className="asof">As of {fullDay(date)} · {fyLabel(fyOf(date))}</div>
         </header>
         {error && <p className="error" role="alert">{error}</p>}
-        {empty && !['import', 'manage', 'opportunities', 'ppf', 'insurance'].includes(pageId)
+        {empty && !['import', 'manage', 'opportunities', 'ppf', 'insurance', 'equity', 'mutual-funds'].includes(pageId)
           ? <section className="card stack">
               <h2>No holdings yet</h2>
               <p>Import a statement to see your own numbers, or load the sample portfolio to look around first.</p>

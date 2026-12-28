@@ -9,14 +9,16 @@ export const supabase = url && key ? createClient(url, key, { auth: { flowType: 
 
 export type AssetClass = 'mutual_fund' | 'stock' | 'ppf_epf' | 'gold' | 'cash' | 'other'
 export type Holding = {
-  id: number; name: string; asset_class: AssetClass; account: string; invested: number; value: number
+  id: number; name: string; asset_class: AssetClass; account: string; units: number | null; invested: number; value: number
   short_term_gain: number | null; one_year_return: number | null; deposited_this_fy: number | null
   matures_on: string | null; is_sample: boolean
 }
 export type Sale = { id: number; asset: string; asset_class: AssetClass; account: string; bought_on: string | null; sold_on: string; gain: number; term: 'short' | 'long'; is_sample: boolean }
 export type Point = { on_date: string; value: number }
 export type Period = { id: number; kind: 'month' | 'quarter' | 'year'; starts_on: string; label: string; new_money: number | null; invested: number | null; end_value: number | null; return_pct: number | null; benchmark_pct: number | null }
-export type Policy = { id: number; name: string; kind: string; cover: number; annual_premium: number; due_note: string | null; is_sample: boolean }
+export type PolicyKind = 'life' | 'endowment' | 'health' | 'both' | 'other'
+/** cover is the life, health or other amount. A combined policy ('both') keeps life in cover and health in health_cover. */
+export type Policy = { id: number; name: string; kind: PolicyKind; cover: number; health_cover: number; annual_premium: number; due_note: string | null; is_sample: boolean }
 export type Goal = { id: number; name: string; on_track: boolean; note: string | null }
 export type Reminder = { id: number; due_on: string; body: string }
 export type Stats = { xirr: number | null; benchmark_xirr: number | null }
@@ -46,7 +48,7 @@ export async function loadPortfolio(): Promise<Portfolio> {
   ])
   periods.sort((a, b) => a.starts_on.localeCompare(b.starts_on))
   reminders.sort((a, b) => a.due_on.localeCompare(b.due_on))
-  return { holdings, sales, points, periods, policies, goals, reminders, stats: stats[0] ?? null, imports }
+  return { holdings, sales, points, periods, policies: policies.map(readPolicy), goals, reminders, stats: stats[0] ?? null, imports }
 }
 
 // ---------- Changes ----------
@@ -107,15 +109,53 @@ export async function savePpf(id: number | null, row: PpfInput) {
   await restateToday()
 }
 
-export type PolicyInput = Pick<Policy, 'name' | 'kind' | 'cover' | 'annual_premium' | 'due_note'>
-export async function savePolicy(id: number | null, row: PolicyInput) {
+export type PolicyInput = Pick<Policy, 'name' | 'kind' | 'cover' | 'health_cover' | 'annual_premium' | 'due_note'>
+
+/**
+ * The policies table has one cover amount and no combined type. A combined policy is stored as a life policy
+ * whose note opens with its health cover, "Health cover 500000; Renews Mar 12, 2027", and is unpacked on load.
+ */
+const COMBINED = /^Health cover (\d+(?:\.\d+)?)(?:; )?/
+function readPolicy(row: Policy): Policy {
+  const m = row.kind === 'life' ? row.due_note?.match(COMBINED) : null
+  return m ? { ...row, kind: 'both', health_cover: Number(m[1]), due_note: row.due_note!.slice(m[0].length) || null } : { ...row, health_cover: 0 }
+}
+function packPolicy({ health_cover, ...row }: PolicyInput): Omit<PolicyInput, 'health_cover'> {
+  return row.kind === 'both' ? { ...row, kind: 'life', due_note: [`Health cover ${health_cover}`, row.due_note].filter(Boolean).join('; ') } : row
+}
+export const lifeCover = (x: Policy) => (['life', 'endowment', 'both'].includes(x.kind) ? x.cover : 0)
+export const healthCover = (x: Policy) => (x.kind === 'health' ? x.cover : x.health_cover)
+export const coverText = (x: Policy) => (x.kind === 'both' ? `${short(x.cover)} life + ${short(x.health_cover)} health` : short(x.cover))
+
+/**
+ * What an endowment or ULIP is worth today is an asset, so it is kept as a holding that counts in net worth.
+ * The holding's account names the policy it belongs to.
+ */
+const policyAccount = (id: number) => `Insurance policy ${id}`
+export const isPolicyValue = (h: Holding) => h.asset_class === 'other' && /^Insurance policy \d+$/.test(h.account)
+export const policyValue = (p: Portfolio, id: number) => p.holdings.find(h => isPolicyValue(h) && h.account === policyAccount(id))
+export const accountLabel = (h: Holding) => (isPolicyValue(h) ? 'Insurance' : h.account)
+
+export async function savePolicy(id: number | null, row: PolicyInput, worth: { value: number; invested: number } | null) {
   check(await supabase!.rpc('clear_sample_data'))
   const t = supabase!.from('policies')
-  check(await (id == null ? t.insert(row) : t.update(row).eq('id', id)))
+  const saved = await (id == null ? t.insert(packPolicy(row)) : t.update(packPolicy(row)).eq('id', id)).select('id').single()
+  check(saved)
+  const account = policyAccount(saved.data!.id)
+  const old = await supabase!.from('holdings').select('id').eq('account', account).eq('asset_class', 'other')
+  check(old)
+  if (!worth && !old.data?.length) return
+  const h = supabase!.from('holdings')
+  if (!worth) check(await h.delete().eq('account', account).eq('asset_class', 'other'))
+  else if (old.data?.length) check(await h.update({ name: row.name, ...worth }).eq('id', old.data[0].id))
+  else check(await h.insert({ name: row.name, account, asset_class: 'other', ...worth }))
+  await restateToday()
 }
 
 export async function deletePolicies(rows: Policy[]) {
+  check(await supabase!.from('holdings').delete().eq('asset_class', 'other').in('account', rows.map(r => policyAccount(r.id))))
   check(await supabase!.from('policies').delete().in('id', rows.map(r => r.id)))
+  await restateToday()
 }
 
 export async function deletePoint(on_date: string) {

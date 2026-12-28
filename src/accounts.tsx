@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  deleteHoldings, deletePolicies, DUE_WORDS, fullDay, localToday, month, parseDue, pct, rupees, savePolicy, savePpf, short, sum,
-  type Holding, type Policy, type Portfolio,
+  coverText, deleteHoldings, deletePolicies, DUE_WORDS, fullDay, healthCover, lifeCover, localToday, month, parseDue, pct, policyValue, rupees, savePolicy, savePpf, short, sum,
+  type Holding, type Policy, type PolicyKind, type Portfolio,
 } from './data'
 import { DeleteButton } from './manage'
 import { num } from './statements'
@@ -127,31 +127,40 @@ export function PpfPage({ p, reload }: Props) {
 
 // ---------- Insurance ----------
 
-const KINDS = [['life', 'Term life'], ['endowment', 'Endowment, money-back or ULIP'], ['health', 'Health'], ['other', 'Other']] as const
+const KINDS = [['life', 'Life insurance, term'], ['endowment', 'Life insurance, endowment or ULIP'], ['health', 'Health insurance'], ['both', 'Both life and health'], ['other', 'Other']] as const
 
 export function InsurancePage({ p, reload }: Props) {
   const ed = useEditor<Policy>(reload)
   const e = ed.editing
   const due = parseDue(e?.due_note ?? null)
-  const cover = (...kinds: string[]) => sum(p.policies.filter(x => kinds.includes(x.kind)), x => x.cover)
+  const [kind, setKind] = useState<PolicyKind>('life')
+  const worth = e && policyValue(p, e.id)
+  const values = p.policies.flatMap(x => policyValue(p, x.id) ?? [])
+  const edit = (x: Policy | null) => { setKind(x?.kind ?? 'life'); ed.open(x) }
+  const saves = kind === 'endowment' || kind === 'both' // policies that can build up a value of their own
 
   function submit(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault()
     const { str, amount } = read(new FormData(ev.currentTarget))
     void ed.run(async () => {
+      const value = saves ? amount('worth', 'Current value') : null
+      const paid = saves ? amount('paid', 'Premiums paid so far') : null
+      if (paid != null && value == null) throw new Error('Enter the current value as well, so the gain can be worked out.')
       await savePolicy(e?.id ?? null, {
-        name: str('name'), kind: str('kind'), cover: amount('cover', 'Cover')!, annual_premium: amount('premium', 'Premium')!,
+        name: str('name'), kind, cover: amount('cover', 'Cover')!, health_cover: kind === 'both' ? amount('health', 'Health cover')! : 0, annual_premium: amount('premium', 'Premium')!,
         due_note: str('date') ? `${str('word')} ${fullDay(str('date'))}` : null,
-      })
+      }, value == null ? null : { value, invested: paid ?? value })
+      setKind('life')
     }, e ? `Updated ${str('name')}.` : `Added ${str('name')}. It now shows in your overview.`)
   }
 
   return <div className="cols">
     <div className="wide">
       <div className="row">
-        <div className="tile"><div className="t">Life cover</div><div className="big">{short(cover('life', 'endowment'))}</div>Term, endowment and ULIP</div>
-        <div className="tile peach"><div className="t">Health cover</div><div className="big">{short(cover('health'))}</div>Every health policy added up</div>
+        <div className="tile"><div className="t">Life cover</div><div className="big">{short(sum(p.policies, lifeCover))}</div>Paid to your family</div>
+        <div className="tile peach"><div className="t">Health cover</div><div className="big">{short(sum(p.policies, healthCover))}</div>For hospital bills</div>
         <div className="tile"><div className="t">Premiums a year</div><div className="big">{rupees(sum(p.policies, x => x.annual_premium))}</div>{p.policies.length} {p.policies.length === 1 ? 'policy' : 'policies'}</div>
+        {values.length > 0 && <div className="tile peach"><div className="t">Current value</div><div className="big">{rupees(sum(values, h => h.value))}</div>Counted in your net worth</div>}
       </div>
       <section className="card">
         <h2>Your policies</h2>
@@ -160,10 +169,10 @@ export function InsurancePage({ p, reload }: Props) {
           const d = parseDue(x.due_note)
           return <div className="dataset" key={x.id}>
             <div className="split" style={{ alignItems: 'center' }}>
-              <div><div className="name">{x.name} · {short(x.cover)} cover</div>
-                <div className="small">{[KINDS.find(k => k[0] === x.kind)?.[1], `${rupees(x.annual_premium)} a year`, x.due_note].filter(Boolean).join(' · ')}</div>
+              <div><div className="name">{x.name} · {coverText(x)} cover</div>
+                <div className="small">{[KINDS.find(k => k[0] === x.kind)?.[1], `${rupees(x.annual_premium)} a year`, policyValue(p, x.id) && `worth ${rupees(policyValue(p, x.id)!.value)} today`, x.due_note].filter(Boolean).join(' · ')}</div>
                 {d && d.date < localToday() && <div className="small down">This date has passed. Edit the policy to set the next one.</div>}</div>
-              {x.is_sample ? <span className="pill">Sample</span> : <span className="tabs"><button className="btn" disabled={ed.busy} aria-label={`Edit: ${x.name}`} onClick={() => ed.open(x)}>Edit</button>
+              {x.is_sample ? <span className="pill">Sample</span> : <span className="tabs"><button className="btn" disabled={ed.busy} aria-label={`Edit: ${x.name}`} onClick={() => edit(x)}>Edit</button>
                 <DeleteButton label="Delete" what={x.name} busy={ed.busy} onDelete={() => void ed.run(() => deletePolicies([x]), `Deleted ${x.name}.`)} /></span>}
             </div>
           </div>
@@ -173,16 +182,21 @@ export function InsurancePage({ p, reload }: Props) {
     <aside><section className="card" ref={ed.formRef}>
       <h2>{e ? 'Update policy' : 'Add a policy'}</h2>
       <form className="form" key={ed.version} onSubmit={submit}>
-        <Field label="Type"><select name="kind" defaultValue={e?.kind ?? 'life'}>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+        <Field label="Type"><select name="kind" value={kind} onChange={x => setKind(x.target.value as PolicyKind)}>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
         <Field label="Policy name" hint="Leave out the policy number. It is not needed."><input name="name" required placeholder="LIC Jeevan Anand, self" defaultValue={e?.name} /></Field>
-        <Money label="Cover (sum assured)" name="cover" required initial={e?.cover} hint="The amount the policy pays out" />
+        <Money label={kind === 'both' ? 'Life cover' : kind === 'health' ? 'Health cover' : 'Cover (sum assured)'} name="cover" required initial={e?.cover} hint={kind === 'health' ? 'The most it pays for treatment in a year' : 'The amount paid out on death'} />
+        {kind === 'both' && <Money label="Health cover" name="health" required initial={e?.health_cover || null} hint="The most it pays for treatment in a year" />}
         <Money label="Premium for the full year" name="premium" required initial={e?.annual_premium} hint="If you pay monthly, multiply by 12. Enter 0 if fully paid." />
+        {saves && <>
+          <Money label="Current value (optional)" name="worth" initial={worth?.value} hint="Surrender value or ULIP fund value today. Counts in your net worth." />
+          <Money label="Premiums paid so far (optional)" name="paid" initial={worth && worth.invested !== worth.value ? worth.invested : null} hint="Used to work out your gain. Leave empty if unsure." />
+        </>}
         <Field label="Next date is when it"><select name="word" defaultValue={due?.word ?? 'Renews'}>{DUE_WORDS.map(w => <option key={w} value={w}>{w === 'Premium due' ? 'Has a premium due' : w}</option>)}</select></Field>
         <Field label="Next date (optional)" hint="Shows under Coming up on the overview"><input name="date" type="date" defaultValue={due?.date ?? ''} /></Field>
         <Message s={ed.status} />
-        <Buttons busy={ed.busy} editing={!!e} add="Add policy" cancel={() => ed.open(null)} />
+        <Buttons busy={ed.busy} editing={!!e} add="Add policy" cancel={() => edit(null)} />
       </form>
-      <p className="small" style={{ marginTop: 14 }}>Cover is not counted in your net worth, because it is only paid on a claim.</p>
+      <p className="small" style={{ marginTop: 14 }}>Current value counts in your net worth. Cover does not, because it is only paid on a claim.</p>
     </section></aside>
   </div>
 }
