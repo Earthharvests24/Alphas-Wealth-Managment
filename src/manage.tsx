@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { deleteHoldings, deletePoint, deleteSales, fullDay, fyLabel, fyOf, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
+import { deleteHoldings, deletePoint, deletePolicies, deleteSales, fullDay, fyLabel, fyOf, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
 
 const KIND: Record<AssetClass, string> = { mutual_fund: 'Mutual funds', stock: 'Stocks', ppf_epf: 'PPF and EPF', gold: 'Gold', cash: 'Cash', other: 'Other' }
 
@@ -14,7 +14,7 @@ function groupBy<T>(rows: T[], key: (r: T) => string) {
 const count = (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`
 
 /** Deleting cannot be undone, so every delete button asks once more in place. */
-function DeleteButton({ label, what, busy, onDelete }: { label: string; what: string; busy: boolean; onDelete: () => void }) {
+export function DeleteButton({ label, what, busy, onDelete }: { label: string; what: string; busy: boolean; onDelete: () => void }) {
   const [asking, setAsking] = useState(false)
   if (!asking) return <button className="btn danger" disabled={busy} aria-label={`${label}: ${what}`} onClick={() => setAsking(true)}>{label}</button>
   return <span className="tabs" role="group" aria-label={`Delete ${what}?`}>
@@ -45,6 +45,10 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
     remove: () => deleteSales(rows, true),
     rows: rows.map(r => ({ key: String(r.id), name: `${r.asset}, sold ${fullDay(r.sold_on)}`, amount: signed(r.gain), remove: () => deleteSales([r], false) })),
   }))
+  const policies: Group[] = p.policies.length ? [{
+    key: 'p', title: 'Insurance policies', detail: count(p.policies.length), remove: () => deletePolicies(p.policies),
+    rows: p.policies.map(x => ({ key: String(x.id), name: x.name, amount: rupees(x.cover), remove: () => deletePolicies([x]) })),
+  }] : []
   const history: Group[] = p.points.length ? [{
     key: 'n', title: 'Net worth chart', detail: `${p.points.length} ${p.points.length === 1 ? 'day' : 'days'} recorded`,
     rows: [...p.points].reverse().map(x => ({ key: x.on_date, name: fullDay(x.on_date), amount: rupees(x.value), remove: () => deletePoint(x.on_date) })),
@@ -68,10 +72,11 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
   </section>
 
   return <div className="stack">
-    <div className="note warn"><span><b>Deleting cannot be undone here.</b> You can always upload the original statement again.</span></div>
+    <div className="note warn"><span><b>Deleting cannot be undone here.</b> You can upload a statement or enter details again.</span></div>
     {state && <p className={state.t} role="status">{state.msg}</p>}
     {section('Holdings', 'Grouped by account. If a statement went into the wrong box, delete that group and upload it in the right one.', holdings)}
     {section('Capital gains', 'Grouped by account and financial year.', sales)}
+    {section('Insurance', 'Policies you entered.', policies)}
     {section('Net worth history', 'Deleting holdings corrects today. Remove an earlier day here if it was recorded with wrong data.', history)}
   </div>
 }

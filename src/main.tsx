@@ -3,14 +3,15 @@ import { createRoot } from 'react-dom/client'
 import type { Session } from '@supabase/supabase-js'
 import { asOf, day, fullDay, fyLabel, fyOf, loadPortfolio, supabase, type Portfolio } from './data'
 import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pages'
+import { InsurancePage, PpfPage } from './accounts'
 import { ManagePage } from './manage'
 import './styles.css'
 
 const NAV: [string, string, ReactNode][] = [
   ['overview', 'Overview', <path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />],
   ['overview/assets', 'Holdings', <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />],
-  ['overview/ppf', 'PPF and EPF', <path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18" />],
-  ['overview/insurance', 'Insurance', <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />],
+  ['ppf', 'PPF and EPF', <path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18" />],
+  ['insurance', 'Insurance', <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />],
   ['capital-gains', 'Capital gains', <><path d="M19 5L5 19" /><circle cx="7" cy="7" r="2" /><circle cx="17" cy="17" r="2" /></>],
   ['reports', 'Reports', <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />],
   ['opportunities', 'Opportunities', <><circle cx="12" cy="12" r="9" /><path d="M15 9l-2 5-5 2 2-5z" /></>],
@@ -20,6 +21,8 @@ const NAV: [string, string, ReactNode][] = [
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
   'overview': { title: 'Wealth overview', sub: 'Equity, mutual funds, PPF and insurance in one place.', view: p => <Overview p={p} /> },
+  'ppf': { title: 'PPF and EPF', sub: 'Add each account from its passbook, and update the balance when it changes.', view: (p, reload) => <PpfPage p={p} reload={reload} /> },
+  'insurance': { title: 'Insurance', sub: 'Keep your life, health and other policies in one place.', view: (p, reload) => <InsurancePage p={p} reload={reload} /> },
   'capital-gains': { title: 'Capital gains', sub: 'Realised and unrealised gains, tax estimate and ways to lower it.', view: p => <CapitalGains p={p} /> },
   'reports': { title: 'Reports', sub: 'Monthly, quarterly and yearly comparison of what you put in and what it became.', view: p => <Reports p={p} /> },
   'opportunities': { title: 'New opportunities', sub: 'Other ways to build wealth, with what each needs and what can go wrong.', view: p => <Opportunities p={p} /> },
@@ -62,8 +65,8 @@ function Shell() {
   }
 
   const page = PAGES[pageId]
-  const empty = !portfolio.holdings.length && !portfolio.sales.length
-  const sample = [...portfolio.holdings, ...portfolio.sales].some(r => r.is_sample)
+  const empty = !portfolio.holdings.length && !portfolio.sales.length && !portfolio.policies.length
+  const sample = [...portfolio.holdings, ...portfolio.sales, ...portfolio.policies].some(r => r.is_sample)
   const latest = new Map<string, string>()
   for (const i of portfolio.imports) if (!latest.has(i.source)) latest.set(i.source, i.imported_on)
   const date = asOf(portfolio)
@@ -89,7 +92,7 @@ function Shell() {
         <div className="importbox">
           <h2>Statement imports</h2>
           <div>{latest.size ? [...latest].map(([s, d]) => <span key={s}>{s} · {day(d)}<br /></span>) : 'Nothing imported yet'}</div>
-          {sample && <p>Sample data. Your first import replaces it.</p>}
+          {sample && <p>Sample data. Your first import or entry replaces it.</p>}
         </div>
         {sample && <button className="link" disabled={busy} onClick={() => void run('clear_sample_data')}>Clear sample data</button>}
         <button className="link" onClick={() => void supabase!.auth.signOut()}>Sign out</button>
@@ -100,12 +103,14 @@ function Shell() {
           <div className="asof">As of {fullDay(date)} · {fyLabel(fyOf(date))}</div>
         </header>
         {error && <p className="error" role="alert">{error}</p>}
-        {empty && !['import', 'manage', 'opportunities'].includes(pageId)
+        {empty && !['import', 'manage', 'opportunities', 'ppf', 'insurance'].includes(pageId)
           ? <section className="card stack">
               <h2>No holdings yet</h2>
               <p>Import a statement to see your own numbers, or load the sample portfolio to look around first.</p>
               <div className="tabs">
                 <a className="btn primary" href="#/import">Import statements</a>
+                <a className="btn" href="#/ppf">Add PPF or EPF</a>
+                <a className="btn" href="#/insurance">Add insurance</a>
                 <button className="btn" disabled={busy} onClick={() => void run('load_sample_data')}>Load sample portfolio</button>
               </div>
             </section>

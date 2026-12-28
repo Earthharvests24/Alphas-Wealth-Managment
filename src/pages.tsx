@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import {
-  asOf, capitalGains, day, fullDay, fyLabel, fyOf, LTCG_EXEMPTION, month, pct, recordNoSales, rupees, short, signed, sum, supabase,
+  asOf, capitalGains, comingUp, day, fullDay, fyLabel, fyOf, LTCG_EXEMPTION, month, pct, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
 } from './data'
 import { parseHoldings, parseSales, type Covers } from './statements'
@@ -87,6 +87,7 @@ export function Overview({ p }: { p: Portfolio }) {
   const stockShare = topStock ? (topStock.value / total) * 100 : 0
   const health = p.policies.filter(x => x.kind === 'health')
   const cover = sum(health, x => x.cover)
+  const upcoming = comingUp(p)
 
   const classes = (Object.keys(CLASSES) as AssetClass[])
     .map(c => ({ ...CLASSES[c], share: total ? (sum(p.holdings.filter(h => h.asset_class === c), h => h.value) / total) * 100 : 0 }))
@@ -143,7 +144,7 @@ export function Overview({ p }: { p: Portfolio }) {
               ? <Note t="warn" k="Concentration">{topStock.name} is {pct(stockShare, 0, false)} of your net worth. Consider a cap of 8 to 10% for any one stock.</Note>
               : <Note k="Concentration">No single stock is above 10% of your net worth.</Note>)}
             {!health.length
-              ? <Note t="warn" k="Cover gap">No health policy is recorded here yet.</Note>
+              ? <Note t="warn" k="Cover gap">No health policy is recorded here yet. <a className="more" href="#/insurance">Add one</a></Note>
               : cover < 5e6 && <Note t="bad" k="Cover gap">Health cover of {short(cover)} looks light for a metro family. Compare ₹50 L plans.</Note>}
             {tax.exemptionLeft > 0
               ? <Note k="Tax">Equity long-term gains this year are under the ₹1.25 L exemption. Room to book {rupees(tax.exemptionLeft)} more.</Note>
@@ -174,7 +175,7 @@ export function Overview({ p }: { p: Portfolio }) {
         </section>
 
         <section id="ppf" className="card">
-          <h2 style={{ marginBottom: 14 }}>PPF and EPF accounts</h2>
+          <div className="split" style={{ marginBottom: 14 }}><h2>PPF and EPF accounts</h2><a className="more" href="#/ppf">Add or update</a></div>
           {ppf.length ? <>
             <div className="split"><div className="big">{short(sum(ppf, h => h.value))}</div><span className="small">{ppf.length} {ppf.length === 1 ? 'account' : 'accounts'}</span></div>
             {ppf.filter(h => h.deposited_this_fy != null).map(h => <div key={h.id} style={{ marginTop: 16, fontSize: 13 }}>
@@ -192,11 +193,12 @@ export function Overview({ p }: { p: Portfolio }) {
             <td><span className="name">{x.name}</span><br /><span className="small">{x.due_note}</span></td>
             <td className="r"><span className="name">{short(x.cover)}</span><br /><span className="small">{rupees(x.annual_premium)} a year</span></td>
           </tr>)}</tbody></table> : <p className="empty">No policies recorded.</p>}
+          <a className="more" style={{ display: 'inline-block', marginTop: 12 }} href="#/insurance">Add or update</a>
         </section>
 
-        {p.reminders.length > 0 && <section className="card">
+        {upcoming.length > 0 && <section className="card">
           <h2 style={{ marginBottom: 6 }}>Coming up</h2>
-          <table><tbody>{p.reminders.map(r => <tr key={r.id}><td style={{ width: 72 }}><b>{day(r.due_on)}</b></td><td>{r.body}</td></tr>)}</tbody></table>
+          <table><tbody>{upcoming.map(r => <tr key={r.key}><td style={{ width: 72 }}><b>{day(r.due_on)}</b></td><td>{r.body}</td></tr>)}</tbody></table>
         </section>}
       </aside>
     </div>

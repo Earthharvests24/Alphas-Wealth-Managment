@@ -16,7 +16,7 @@ export type Holding = {
 export type Sale = { id: number; asset: string; asset_class: AssetClass; account: string; bought_on: string | null; sold_on: string; gain: number; term: 'short' | 'long'; is_sample: boolean }
 export type Point = { on_date: string; value: number }
 export type Period = { id: number; kind: 'month' | 'quarter' | 'year'; starts_on: string; label: string; new_money: number | null; invested: number | null; end_value: number | null; return_pct: number | null; benchmark_pct: number | null }
-export type Policy = { id: number; name: string; kind: string; cover: number; annual_premium: number; due_note: string | null }
+export type Policy = { id: number; name: string; kind: string; cover: number; annual_premium: number; due_note: string | null; is_sample: boolean }
 export type Goal = { id: number; name: string; on_track: boolean; note: string | null }
 export type Reminder = { id: number; due_on: string; body: string }
 export type Stats = { xirr: number | null; benchmark_xirr: number | null }
@@ -99,6 +99,25 @@ export async function deleteSales(rows: Sale[], whole: boolean) {
   } else check(await supabase!.from('sales').delete().in('id', rows.map(r => r.id)))
 }
 
+export type PpfInput = Pick<Holding, 'name' | 'account' | 'invested' | 'value' | 'one_year_return' | 'deposited_this_fy' | 'matures_on'>
+export async function savePpf(id: number | null, row: PpfInput) {
+  check(await supabase!.rpc('clear_sample_data'))
+  const t = supabase!.from('holdings')
+  check(await (id == null ? t.insert({ ...row, asset_class: 'ppf_epf' }) : t.update(row).eq('id', id)))
+  await restateToday()
+}
+
+export type PolicyInput = Pick<Policy, 'name' | 'kind' | 'cover' | 'annual_premium' | 'due_note'>
+export async function savePolicy(id: number | null, row: PolicyInput) {
+  check(await supabase!.rpc('clear_sample_data'))
+  const t = supabase!.from('policies')
+  check(await (id == null ? t.insert(row) : t.update(row).eq('id', id)))
+}
+
+export async function deletePolicies(rows: Policy[]) {
+  check(await supabase!.from('policies').delete().in('id', rows.map(r => r.id)))
+}
+
 export async function deletePoint(on_date: string) {
   check(await supabase!.from('net_worth_points').delete().eq('on_date', on_date))
 }
@@ -111,6 +130,24 @@ export const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((t, r) =>
 export const fyOf = (iso: string) => { const [y, m] = iso.split('-').map(Number); return m >= 4 ? y : y - 1 }
 
 export const localToday = () => new Date().toLocaleDateString('en-CA')
+
+export const DUE_WORDS = ['Renews', 'Premium due', 'Matures'] as const
+/** A policy's next date is kept as a readable note, such as "Renews Mar 12, 2027". */
+export function parseDue(note: string | null): { word: string; date: string } | null {
+  const m = note?.match(/^(Renews|Premium due|Matures) ([A-Z][a-z]{2} \d{1,2}, \d{4})$/)
+  return m ? { word: m[1], date: new Date(m[2]).toLocaleDateString('en-CA') } : null
+}
+
+/** Saved reminders plus policy dates from today on, soonest first. Sample policies already have reminders. */
+export function comingUp(p: Portfolio) {
+  const today = localToday()
+  const policies = p.policies.filter(x => !x.is_sample).flatMap(x => {
+    const due = parseDue(x.due_note)
+    if (!due || due.date < today) return []
+    return [{ key: `p${x.id}`, due_on: due.date, body: due.word === 'Matures' ? `${x.name} matures` : `${x.name} premium, ${rupees(x.annual_premium)}` }]
+  })
+  return [...p.reminders.map(r => ({ key: `r${r.id}`, due_on: r.due_on, body: r.body })), ...policies].sort((a, b) => a.due_on.localeCompare(b.due_on)).slice(0, 8)
+}
 
 export function asOf(p: Portfolio) { return p.points.at(-1)?.on_date ?? localToday() }
 
