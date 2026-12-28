@@ -90,7 +90,7 @@ function Shell() {
   return (
     <div className="app">
       <nav aria-label="Main">
-        <div className="brand">ALPHA</div>
+        <div className="brand">Alphas</div>
         {NAV.map(([to, label]) => (
           <a key={to} href={`#/${to}`} aria-current={pageId === to ? 'page' : undefined}>
             <Icon name={to} />{label}
@@ -153,7 +153,7 @@ function Login() {
   return (
     <div className="center">
       <form className="card login" onSubmit={submit}>
-        <div className="brand" style={{ padding: 0 }}>ALPHA</div>
+        <div className="brand" style={{ padding: 0 }}>Alphas</div>
         <h2>{mode === 'in' ? 'Sign in' : 'Create your account'}</h2>
         <label>Email<input name="email" type="email" required autoComplete="email" /></label>
         <label>Password<input name="password" type="password" required minLength={8} autoComplete={mode === 'in' ? 'current-password' : 'new-password'} /></label>

@@ -245,7 +245,7 @@ export function Overview({ p }: { p: Portfolio }) {
                   return el
                 })}
               </svg>
-              <div><span style={{ fontFamily: 'var(--head)', fontWeight: 600, fontSize: 20 }}>{short(total)}</span><span className="small">Net worth</span></div>
+              <div><span style={{ fontFamily: 'var(--head)', fontWeight: 600, fontSize: 19 }}>{short(total)}</span><span className="small">Net worth</span></div>
             </div>
             <div className="shares">
               {classes.map(c => <div key={c.label}><div className="key"><i style={{ background: c.color }} /><span>{c.label}</span><span className="small" style={{ flex: 'none' }}>{short(c.value)}</span><b className="r" style={{ width: 40 }}>{c.share.toFixed(0)}%</b></div><div className="bar"><div style={{ width: `${c.share}%`, background: c.color }} /></div></div>)}
