@@ -5,6 +5,7 @@ import { asOf, day, fullDay, fyLabel, fyOf, growDeposits, loadPortfolio, supabas
 import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pages'
 import { InsurancePage, PpfPage } from './accounts'
 import { BankPage, DepositsPage } from './bank'
+import { GoalsPage } from './goals'
 import { joinFolios } from './history'
 import { HoldingDetail, HoldingsPage } from './holdings'
 import { PropertyDetail, propertyLine, PropertyPage } from './property'
@@ -15,6 +16,7 @@ import './styles.css'
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
   'overview': { title: 'Wealth overview', sub: 'Equity, mutual funds, property, bank, FDs, PPF and insurance in one place.', view: p => <Overview p={p} /> },
+  'goals': { title: 'Goals', sub: 'What you are saving for, how far you have come and what to do next.', view: (p, reload) => <GoalsPage p={p} reload={reload} /> },
   'equity': { title: 'Equity', sub: 'Every stock you hold. Tap one for its full history.', view: p => <HoldingsPage key="stock" p={p} cls="stock" /> },
   'mutual-funds': { title: 'Mutual funds', sub: 'Every fund you hold. Tap one for each instalment.', view: p => <HoldingsPage key="mutual_fund" p={p} cls="mutual_fund" /> },
   'property': { title: 'Property', sub: 'What each property cost you, and what it is worth at the latest rate.', view: (p, reload) => <PropertyPage p={p} reload={reload} /> },
@@ -120,7 +122,7 @@ function Shell() {
           </div>
         </header>
         {error && <p className="error" role="alert">{error}</p>}
-        {empty && !['import', 'manage', 'opportunities', 'ppf', 'property', 'bank', 'fixed-deposits', 'insurance', 'equity', 'mutual-funds'].includes(pageId)
+        {empty && !['import', 'manage', 'opportunities', 'ppf', 'property', 'bank', 'fixed-deposits', 'insurance', 'equity', 'mutual-funds', 'goals'].includes(pageId)
           ? <section className="card stack">
               <h2>No holdings yet</h2>
               <p>Import a statement to see your own numbers, or load the sample portfolio to look around first.</p>

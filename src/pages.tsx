@@ -4,6 +4,7 @@ import {
   type AssetClass, type Portfolio,
 } from './data'
 import { propertiesOf } from './propertyData'
+import { goalsOf, planOf, reviewDue } from './goalPlan'
 import { Icon } from './icons'
 import { parseHoldings, parseSales, parseTrades, type Covers } from './statements'
 
@@ -214,13 +215,15 @@ export function Overview({ p }: { p: Portfolio }) {
   const top = named.slice(0, 7)
   const rest = p.holdings.filter(h => !top.includes(h) && !(without && isProperty(h)))
   const ppf = p.holdings.filter(h => h.asset_class === 'ppf_epf')
-  const onTrack = p.goals.filter(g => g.on_track).length
+  const goals = goalsOf(p), plain = p.goals.filter(g => !planOf(g)), onTrack = goals.filter(g => g.state.tone === 'good').length + plain.filter(g => g.on_track).length
   const tax = capitalGains(p.sales, fyOf(asOf(p)))
   const topStock = named.find(h => h.asset_class === 'stock')
   const stockShare = topStock ? (topStock.value / total) * 100 : 0
   const health = p.policies.filter(x => healthCover(x) > 0)
   const cover = sum(health, healthCover)
-  const upcoming = comingUp(p)
+  // Goal reviews join the list once they are two months away.
+  const soon = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10)
+  const upcoming = [...comingUp(p), ...goals.filter(g => reviewDue(g.plan) <= soon).map(g => ({ key: `g${g.id}`, due_on: reviewDue(g.plan), body: `Review your goal: ${g.name}` }))].sort((a, b) => a.due_on.localeCompare(b.due_on)).slice(0, 8)
 
   const market = p.holdings.filter(h => h.asset_class === 'stock' || h.asset_class === 'mutual_fund')
   const marketPaid = sum(market, h => h.invested), marketGain = sum(market, h => h.value) - marketPaid
@@ -288,9 +291,9 @@ export function Overview({ p }: { p: Portfolio }) {
               : 'Needs your full transaction history'}
           </div>
           <div className="tile">
-            <div className="t">Goals progress</div>
+            <div className="split"><span className="t">Goals progress</span><a className="more" href="#/goals">{goals.length ? 'Open' : 'Set a goal'}</a></div>
             <div className="big">{p.goals.length ? `${onTrack} of ${p.goals.length} on track` : 'No goals yet'}</div>
-            {p.goals.length > 0 && <><Bar share={onTrack / p.goals.length} />{p.goals.filter(g => g.note).map(g => <div key={g.id}>{g.note}</div>)}</>}
+            {p.goals.length > 0 && <><Bar share={onTrack / p.goals.length} />{plain.filter(g => g.note).map(g => <div key={g.id}>{g.note}</div>)}<div className="goalrows">{goals.slice(0, 4).map(g => <div className="split" key={g.id}><span>{g.name}</span><span className={`pill ${g.state.tone}`}>{g.state.label}</span></div>)}</div></>}
           </div>
         </section>
 
