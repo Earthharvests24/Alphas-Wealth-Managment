@@ -10,17 +10,18 @@ export type Parsed<T> = { rows: T[]; skipped: number; covers: Covers }
 /** otherTax: debt fund and intraday sales, which equity tax rules do not fit. emptyFy: a valid year with no sales. */
 export type ParsedSales = Parsed<SaleRow> & { otherTax: number; emptyFy: number | null }
 
-type Cell = string | number | boolean | Date | null | undefined
-type Grid = Cell[][]
+export type Cell = string | number | boolean | Date | null | undefined
+export type Grid = Cell[][]
 
 /** Brokers often name text or web-page tables ".xls", so go by what the file holds, not its name. */
-async function readGrids(file: File): Promise<Grid[]> {
+export async function readGrids(file: File): Promise<Grid[]> {
   const buf = await file.arrayBuffer()
   const head = new Uint8Array(buf.slice(0, 4))
   const starts = (...bytes: number[]) => bytes.every((v, i) => head[i] === v)
   if (starts(0x50, 0x4b)) return (await readXlsx(file)).map(s => s.data as Grid)
   if (starts(0xd0, 0xcf, 0x11, 0xe0)) {
-    throw new Error('This is an older Excel file, or one with a password. Open it in Excel, save it as .xlsx without a password, then choose that file.')
+    try { return (await import('./oldExcel')).readOldExcel(buf) }
+    catch { throw new Error('This Excel file has a password or could not be read. Open it in Excel, save it as .xlsx without a password, then choose that file.') }
   }
   if (starts(0x25, 0x50, 0x44, 0x46)) throw new Error('This is a PDF. Download the Excel or CSV version of this report instead.')
 
@@ -34,8 +35,8 @@ async function readGrids(file: File): Promise<Grid[]> {
   return [Papa.parse<string[]>(content, { skipEmptyLines: true, delimiter }).data]
 }
 
-const text = (c: Cell) => (c == null ? '' : String(c).trim())
-const norm = (c: Cell) => text(c).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+export const text = (c: Cell) => (c == null ? '' : String(c).trim())
+export const norm = (c: Cell) => text(c).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 export function num(c: Cell): number | null {
   if (typeof c === 'number') return c

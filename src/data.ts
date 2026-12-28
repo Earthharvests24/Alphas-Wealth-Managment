@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import type { Flow } from './cash'
 
 const env = import.meta.env as Record<string, string | undefined>
 const url = env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL
@@ -6,6 +7,9 @@ const key = env.VITE_SUPABASE_PUBLISHABLE_KEY || env.NEXT_PUBLIC_SUPABASE_PUBLIS
 
 // PKCE keeps sign-in tokens out of the URL hash, which the app uses for navigation.
 export const supabase = url && key ? createClient(url, key, { auth: { flowType: 'pkce' } }) : null
+
+/** Where the owner pastes setup text. */
+export const sqlEditor = `https://supabase.com/dashboard/project/${url?.match(/\/\/([a-z0-9]+)\./)?.[1] ?? '_'}/sql/new`
 
 export type AssetClass = 'mutual_fund' | 'stock' | 'ppf_epf' | 'gold' | 'cash' | 'other'
 export type Holding = {
@@ -36,6 +40,8 @@ export type Portfolio = {
   goals: Goal[]; reminders: Reminder[]; stats: Stats | null; imports: ImportLog[]
   /** tradesReady is false until the trades table exists in the database. */
   trades: Trade[]; tradesReady: boolean
+  /** Money in and out. flowsReady is false until the cashflow table exists in the database. */
+  flows: Flow[]; flowsReady: boolean
 }
 
 export async function loadPortfolio(): Promise<Portfolio> {
@@ -50,15 +56,17 @@ export async function loadPortfolio(): Promise<Portfolio> {
       if (data.length < 1000) return rows
     }
   }
-  const [holdings, sales, points, periods, policies, goals, reminders, stats, imports, trades] = await Promise.all([
+  // Tables added after the first setup may not be there yet.
+  const later = <T,>(table: string) => all<T>(table, 'id').catch((e: { code?: string }) => { if (e.code === 'PGRST205' || e.code === '42P01') return null; throw e })
+  const [holdings, sales, points, periods, policies, goals, reminders, stats, imports, trades, flows] = await Promise.all([
     all<Holding>('holdings', 'id'), all<Sale>('sales', 'id'), all<Point>('net_worth_points', 'on_date'),
     all<Period>('period_reports', 'id'), all<Policy>('policies', 'id'), all<Goal>('goals', 'id'),
     all<Reminder>('reminders', 'id'), all<Stats>('portfolio_stats', 'user_id'), all<ImportLog>('imports', 'id', false),
-    all<Trade>('trades', 'id').catch((e: { code?: string }) => { if (e.code === 'PGRST205' || e.code === '42P01') return null; throw e }),
+    later<Trade>('trades'), later<Flow>('cashflow'),
   ])
   periods.sort((a, b) => a.starts_on.localeCompare(b.starts_on))
   reminders.sort((a, b) => a.due_on.localeCompare(b.due_on))
-  return { holdings, sales, points, periods, policies: policies.map(readPolicy), goals, reminders, stats: stats[0] ?? null, imports, trades: trades ?? [], tradesReady: trades !== null }
+  return { holdings, sales, points, periods, policies: policies.map(readPolicy), goals, reminders, stats: stats[0] ?? null, imports, trades: trades ?? [], tradesReady: trades !== null, flows: (flows ?? []).map(f => ({ ...f, amount: Number(f.amount) })), flowsReady: flows !== null }
 }
 
 // ---------- Changes ----------

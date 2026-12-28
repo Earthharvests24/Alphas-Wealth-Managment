@@ -42,7 +42,7 @@ export function toLines(pieces: Bit[]): Line[] {
  * Reads the text in a PDF. When there is hardly any, or `enough` finds nothing useful in it, the pages are read as
  * pictures instead, stopping as soon as `enough` is satisfied.
  */
-export async function readLines(file: File, password: string | undefined, enough: (lines: Line[], page: number, of: number) => boolean, maxScan: number, watch?: Watch): Promise<{ lines: Line[]; scanned: boolean }> {
+export async function readLines(file: File, password: string | undefined, enough: (lines: Line[], page: number, of: number) => boolean, maxScan: number, watch?: Watch, maxPages = MAX_PAGES): Promise<{ lines: Line[]; scanned: boolean }> {
   const [pdfjs, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')])
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), password, wasmUrl: '/ocr/pdf/' })
@@ -50,7 +50,7 @@ export async function readLines(file: File, password: string | undefined, enough
   try {
     const pdf = await task.promise
     opened = true
-    const lines: Line[] = [], pages = Math.min(pdf.numPages, MAX_PAGES)
+    const lines: Line[] = [], pages = Math.min(pdf.numPages, maxPages)
     for (let n = 1; n <= pages; n++) {
       const content = await (await pdf.getPage(n)).getTextContent()
       lines.push(...toLines(content.items.flatMap(i => 'str' in i && i.str.trim()

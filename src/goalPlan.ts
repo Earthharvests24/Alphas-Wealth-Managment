@@ -170,6 +170,9 @@ export function sipFor(x: Plan, have: number, chance: number) {
   return Math.max(0, ranked(l.map((a, i) => (t - a * have) / s[i]), chance))
 }
 
+/** The monthly SIP a goal needs: what is planned when that is enough, or what would close the gap. */
+export const neededSip = (x: Plan, have: number) => (stateOf(x, have).gap ? fixesFor(x, have).sip : x.sip)
+
 export type Tone = 'good' | 'warn' | 'bad' | 'none'
 export type State = { tone: Tone; label: string }
 export const up100 = (v: number) => Math.ceil(v / 100 - 1e-6) * 100

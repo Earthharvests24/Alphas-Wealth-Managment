@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 export const NAV: [string, string, ReactNode][] = [
   ['overview', 'Overview', <path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />],
+  ['expenses', 'Expenses', <><path d="M7 4v14M3.5 7.500 7 4l3.500 3.500" /><path d="M17 20V6m-3.500 10.500L17 20l3.500-3.500" /></>],
   ['goals', 'Goals', <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></>],
   ['equity', 'Equity', <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />],
   ['mutual-funds', 'Mutual funds', <><circle cx="12" cy="12" r="9" /><path d="M12 3v9l6.5 6" /></>],

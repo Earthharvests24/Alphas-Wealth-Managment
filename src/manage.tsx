@@ -1,3 +1,4 @@
+import { deleteFlows } from './cash'
 import { useState } from 'react'
 import { deleteProperties, propertiesOf } from './propertyData'
 import { isProperty, accountLabel, cashInfo, coverText, deleteHoldings, deletePoint, deletePolicies, deleteSales, deleteTrades, fullDay, fyLabel, fyOf, isPolicyValue, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
@@ -64,6 +65,11 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
     rows: [...p.points].reverse().map(x => ({ key: x.on_date, name: fullDay(x.on_date), amount: rupees(x.value), remove: () => deletePoint(x.on_date) })),
   }] : []
 
+  const flows: Group[] = groupBy(p.flows, f => f.account).map(([title, rows]) => ({
+    key: 'f' + title, title, detail: `${count(rows.length)}, from ${fullDay(rows.reduce((d, r) => (r.on_date < d ? r.on_date : d), '9999'))}`, remove: () => deleteFlows(rows, true),
+    rows: [...rows].sort((a, b) => b.on_date.localeCompare(a.on_date)).map(r => ({ key: String(r.id), name: `${r.payee || r.detail}, ${fullDay(r.on_date)}`, amount: `${r.direction === 'in' ? '+' : '−'}${rupees(r.amount)}`, remove: () => deleteFlows([r], false) })),
+  }))
+
   const section = (title: string, sub: string, groups: Group[]) => <section className="card">
     <h2>{title}</h2><p className="sub">{sub}</p>
     {!groups.length && <p className="empty">Nothing here.</p>}
@@ -87,6 +93,7 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
     {section('Holdings', 'Grouped by account. If a statement went into the wrong box, delete that group and upload it in the right one.', holdings)}
     {section('Capital gains', 'Grouped by account and financial year.', sales)}
     {trades.length > 0 && section('Transaction history', 'Purchases and sales behind each stock and fund.', trades)}
+    {flows.length > 0 && section('Income and expenses', 'Grouped by bank account or card.', flows)}
     {property.length > 0 && section('Property', 'Deleting a property also deletes its papers.', property)}
     {section('Insurance', 'Policies you entered, with any current value.', policies)}
     {section('Net worth history', 'Deleting holdings corrects today. Remove an earlier day here if it was recorded with wrong data.', history)}
