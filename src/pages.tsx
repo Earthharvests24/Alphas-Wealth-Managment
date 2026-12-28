@@ -3,7 +3,7 @@ import {
   accountLabel, asOf, capitalGains, comingUp, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
 } from './data'
-import { parseHoldings, parseSales, type Covers } from './statements'
+import { parseHoldings, parseSales, parseTrades, type Covers } from './statements'
 
 const CLASSES: Record<AssetClass, { label: string; one: string; color: string }> = {
   mutual_fund: { label: 'Mutual funds', one: 'Mutual fund', color: '#1F4D43' },
@@ -383,9 +383,11 @@ export function Opportunities({ p }: { p: Portfolio }) {
 
 // ---------- Import ----------
 
-type Slot = { account: string; kind: 'holdings' | 'sales'; cls: 'stock' | 'mutual_fund'; title: string; steps: string[]; reads: string }
+type Slot = { account: string; kind: 'holdings' | 'sales' | 'trades'; cls: 'stock' | 'mutual_fund'; title: string; steps: string[]; reads: string }
+const SETUP = 'Transaction history is not set up in your database yet. Run the setup in Supabase first.'
 const READS_H = 'Name, quantity, average cost or invested amount, and current value.'
 const READS_S = 'Name, buy and sell dates, gain or loss, short or long term.'
+const READS_T = 'Name, date, buy or sell, quantity and price of every transaction.'
 const SLOTS: Slot[] = [
   { account: 'ICICI Direct', kind: 'holdings', cls: 'stock', title: 'Stock holdings', reads: READS_H, steps: ['Log in and open Portfolio, then Stocks.', 'Choose Download and pick the Summary report.', 'Upload the .xls file as it is.'] },
   { account: 'ICICI Direct', kind: 'sales', cls: 'stock', title: 'Capital gains, stocks', reads: READS_S, steps: ['Open Portfolio and Statements, then Capital Gain.', 'Choose Equity and pick the financial year.', 'View trade wise, and download.'] },
@@ -393,6 +395,9 @@ const SLOTS: Slot[] = [
   { account: 'Groww', kind: 'holdings', cls: 'mutual_fund', title: 'Mutual fund holdings', reads: READS_H, steps: ['Open your profile, then Reports.', 'Download your mutual fund holdings.'] },
   { account: 'Groww', kind: 'sales', cls: 'stock', title: 'Capital gains, stocks', reads: READS_S, steps: ['Open your profile, then Reports.', 'Under Tax Filing, pick Capital Gains for Stocks and the financial year.'] },
   { account: 'Groww', kind: 'sales', cls: 'mutual_fund', title: 'Capital gains, mutual funds', reads: READS_S, steps: ['Open your profile, then Reports.', 'Under Tax Filing, pick Capital Gains for Mutual Funds and the financial year.'] },
+  { account: 'ICICI Direct', kind: 'trades', cls: 'stock', title: 'Transaction report, stocks', reads: READS_T, steps: ['Open Portfolio, then Stocks, and choose Download.', 'Pick the version that lists every transaction with its date, not the Summary.', 'If it covers one period at a time, upload each one.'] },
+  { account: 'Groww', kind: 'trades', cls: 'stock', title: 'Transaction report, stocks', reads: READS_T, steps: ['Open your profile, then Reports.', 'Choose the order history for Stocks, from your first purchase to today.'] },
+  { account: 'Groww', kind: 'trades', cls: 'mutual_fund', title: 'Transaction report, mutual funds', reads: READS_T, steps: ['Open your profile, then Reports.', 'Choose the order history for Mutual Funds, from your first purchase to today.'] },
 ]
 
 function ImportCard({ slot, reload }: { slot: Slot; reload: () => Promise<void> }) {
@@ -414,6 +419,10 @@ function ImportCard({ slot, reload }: { slot: Slot; reload: () => Promise<void> 
         const r = await parseHoldings(file)
         guard(r.covers)
         setPreview({ file: file.name, rows: r.rows, skipped: r.skipped, total: sum(r.rows, x => x.value), otherTax: 0, emptyFy: null })
+      } else if (slot.kind === 'trades') {
+        const r = await parseTrades(file)
+        guard(r.covers)
+        setPreview({ file: file.name, rows: r.rows, skipped: r.skipped, total: sum(r.rows, x => (x.side === 'buy' ? x.units * x.price : 0)), otherTax: 0, emptyFy: null })
       } else {
         const r = await parseSales(file)
         guard(r.covers)
@@ -430,9 +439,9 @@ function ImportCard({ slot, reload }: { slot: Slot; reload: () => Promise<void> 
         await recordNoSales(slot.account, slot.cls, emptyFy, file)
         setState({ t: 'ok', msg: `Saved. No sales in ${fyLabel(emptyFy)}.` })
       } else {
-        const { data, error } = await supabase!.rpc(slot.kind === 'holdings' ? 'import_holdings' : 'import_sales',
+        const { data, error } = await supabase!.rpc(`import_${slot.kind}`,
           { p_account: slot.account, p_asset_class: slot.cls, p_file_name: file, p_rows: rows })
-        if (error) throw new Error(error.message)
+        if (error) throw new Error(error.code === 'PGRST202' ? SETUP : error.message)
         setState({ t: 'ok', msg: `Saved ${data} rows.` })
       }
       setPreview(null)
@@ -450,7 +459,7 @@ function ImportCard({ slot, reload }: { slot: Slot; reload: () => Promise<void> 
       {preview && <div className="notes"><Note t={preview.skipped || preview.otherTax ? 'warn' : 'good'}>
         {preview.emptyFy != null
           ? `This statement is valid and shows no sales in ${fyLabel(preview.emptyFy)}. Saving records that, and clears any sales saved for that year from this account.`
-          : `Read ${preview.rows.length} ${preview.rows.length === 1 ? 'row' : 'rows'} from ${preview.file}. Total ${slot.kind === 'holdings' ? 'value' : 'gain'}: ${rupees(preview.total)}. Check this against your statement before saving.`}
+          : `Read ${preview.rows.length} ${preview.rows.length === 1 ? 'row' : 'rows'} from ${preview.file}. Total ${slot.kind === 'holdings' ? 'value' : slot.kind === 'trades' ? 'bought' : 'gain'}: ${rupees(preview.total)}. Check this against your statement before saving.`}
         {preview.skipped > 0 && ` Rows that could not be read and will be left out: ${preview.skipped}.`}
         {preview.otherTax > 0 && ` Debt fund or intraday sales left out, because they are taxed differently: ${preview.otherTax}.`}</Note>
         <div className="tabs"><button className="btn primary" disabled={busy} onClick={() => void save()}>Save to dashboard</button><button className="btn" disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div></div>}
@@ -466,6 +475,7 @@ export function ImportPage({ p, reload }: { p: Portfolio; reload: () => Promise<
   const mine = p.imports.filter(i => !i.is_sample)
   return (
     <div className="stack">
+      {!p.tradesReady && <Note t="warn"><b>One step left for transaction reports.</b> {SETUP} Everything else works as before.</Note>}
       <div className="row">{SLOTS.map(s => <ImportCard key={s.account + s.title} slot={s} reload={reload} />)}</div>
       {mine.length > 0 && <section className="card"><div className="split"><h2>Past imports</h2><a className="btn" href="#/manage">Delete uploaded data</a></div><table style={{ marginTop: 10 }}><tbody>
         {mine.map(i => <tr key={i.id}><td className="name">{i.source}</td><td>{fullDay(i.imported_on)}</td><td className="r">{i.row_count} rows</td></tr>)}</tbody></table></section>}

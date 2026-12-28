@@ -12,7 +12,10 @@ export type Holding = {
   id: number; name: string; asset_class: AssetClass; account: string; units: number | null; invested: number; value: number
   short_term_gain: number | null; one_year_return: number | null; deposited_this_fy: number | null
   matures_on: string | null; is_sample: boolean
+  /** From the broker's file. Missing until the trades setup has been run and the statement uploaded again. */
+  code?: string | null; isin?: string | null; day_change?: number | null; booked?: number | null
 }
+export type Trade = { id: number; account: string; asset_class: AssetClass; name: string; code: string | null; isin: string | null; traded_on: string; side: 'buy' | 'sell'; units: number; price: number }
 export type Sale = { id: number; asset: string; asset_class: AssetClass; account: string; bought_on: string | null; sold_on: string; gain: number; term: 'short' | 'long'; is_sample: boolean }
 export type Point = { on_date: string; value: number }
 export type Period = { id: number; kind: 'month' | 'quarter' | 'year'; starts_on: string; label: string; new_money: number | null; invested: number | null; end_value: number | null; return_pct: number | null; benchmark_pct: number | null }
@@ -27,6 +30,8 @@ export type ImportLog = { id: number; source: string; imported_on: string; row_c
 export type Portfolio = {
   holdings: Holding[]; sales: Sale[]; points: Point[]; periods: Period[]; policies: Policy[]
   goals: Goal[]; reminders: Reminder[]; stats: Stats | null; imports: ImportLog[]
+  /** tradesReady is false until the trades table exists in the database. */
+  trades: Trade[]; tradesReady: boolean
 }
 
 export async function loadPortfolio(): Promise<Portfolio> {
@@ -36,19 +41,20 @@ export async function loadPortfolio(): Promise<Portfolio> {
     const rows: T[] = []
     for (let from = 0; ; from += 1000) {
       const { data, error } = await db.from(table).select('*').order(order, { ascending }).order('user_id').range(from, from + 999)
-      if (error) throw new Error(error.message)
+      if (error) throw Object.assign(new Error(error.message), { code: error.code })
       rows.push(...(data as T[]))
       if (data.length < 1000) return rows
     }
   }
-  const [holdings, sales, points, periods, policies, goals, reminders, stats, imports] = await Promise.all([
+  const [holdings, sales, points, periods, policies, goals, reminders, stats, imports, trades] = await Promise.all([
     all<Holding>('holdings', 'id'), all<Sale>('sales', 'id'), all<Point>('net_worth_points', 'on_date'),
     all<Period>('period_reports', 'id'), all<Policy>('policies', 'id'), all<Goal>('goals', 'id'),
     all<Reminder>('reminders', 'id'), all<Stats>('portfolio_stats', 'user_id'), all<ImportLog>('imports', 'id', false),
+    all<Trade>('trades', 'id').catch((e: { code?: string }) => { if (e.code === 'PGRST205' || e.code === '42P01') return null; throw e }),
   ])
   periods.sort((a, b) => a.starts_on.localeCompare(b.starts_on))
   reminders.sort((a, b) => a.due_on.localeCompare(b.due_on))
-  return { holdings, sales, points, periods, policies: policies.map(readPolicy), goals, reminders, stats: stats[0] ?? null, imports }
+  return { holdings, sales, points, periods, policies: policies.map(readPolicy), goals, reminders, stats: stats[0] ?? null, imports, trades: trades ?? [], tradesReady: trades !== null }
 }
 
 // ---------- Changes ----------
@@ -91,6 +97,13 @@ export async function deleteHoldings(rows: Holding[], whole: boolean) {
   check(await (whole ? from.eq('account', account).eq('asset_class', asset_class) : from.in('id', rows.map(r => r.id))))
   if (whole) await forgetImport(`${account} holdings`, rows.length)
   await restateToday()
+}
+
+export async function deleteTrades(rows: Trade[], whole: boolean) {
+  const { account, asset_class } = rows[0]
+  const from = supabase!.from('trades').delete()
+  check(await (whole ? from.eq('account', account).eq('asset_class', asset_class) : from.in('id', rows.map(r => r.id))))
+  if (whole) await forgetImport(`${account} transactions`, rows.length)
 }
 
 export async function deleteSales(rows: Sale[], whole: boolean) {

@@ -1,7 +1,8 @@
 import Papa from 'papaparse'
 import readXlsx from 'read-excel-file/browser'
 
-export type HoldingRow = { name: string; units: number | null; invested: number; value: number }
+export type HoldingRow = { name: string; units: number | null; invested: number; value: number; code: string | null; isin: string | null; day_change: number | null; booked: number | null }
+export type TradeRow = { name: string; code: string | null; isin: string | null; traded_on: string; side: 'buy' | 'sell'; units: number; price: number }
 export type SaleRow = { asset: string; bought_on: string | null; sold_on: string; gain: number; term: 'short' | 'long' }
 /** What the statement covers, judged by its name column ("Scheme Name" or "Stock Name"). */
 export type Covers = 'stock' | 'mutual_fund' | null
@@ -97,6 +98,8 @@ export async function parseHoldings(file: File): Promise<Parsed<HoldingRow>> {
     invested: [/^invested( value| amount)?$/, /^(buy value|value at cost|investment value|cost value|total cost)$/],
     price: [/^(current|closing|market|last)( market)? (price|nav)$/, /^(cmp|ltp|nav)$/],
     value: [/^(current|closing|market|present)( market)? value$/, /^value at (market|current|closing) price$/, /^value$/],
+    code: [/^(stock |trading )?symbol$/, /^(stock|scrip) code$/], isin: [/^isin\b/],
+    day: [/^(day s? ?)?change over prev/], booked: [/^reali[sz]ed (p l|profit|gain|pnl)/],
   }, [['name'], ['value', 'price'], ['invested', 'avg']])
   if (!table) throw new Error('No holdings table found. The file needs columns for name, invested or average cost, and current value.')
   const { cols, body, covers } = table
@@ -111,9 +114,43 @@ export async function parseHoldings(file: File): Promise<Parsed<HoldingRow>> {
     const invested = num(r[cols.invested]) ?? per(cols.avg)
     if (value == null || invested == null || value < 0 || invested < 0) { skipped++; continue }
     if (value === 0 && !units) continue
-    rows.push({ name, units, invested, value })
+    rows.push({ name, units, invested, value, code: text(r[cols.code]) || null, isin: text(r[cols.isin]) || null, day_change: num(r[cols.day]), booked: num(r[cols.booked]) })
   }
   if (!rows.length) throw new Error('The table was found, but no rows could be read.')
+  return { rows, skipped, covers }
+}
+
+const TRADE_FIELDS: Fields = {
+  name: [/^(stock|scheme|fund|company|security|scrip) ?name$/, /^(stock|scheme|fund|company|security|scrip|name)$/, /^(stock )?symbol$/],
+  code: [/^(stock |trading )?symbol$/, /^(stock|scrip) code$/], isin: [/^isin\b/],
+  on: [/^(transaction|trade|execution|order|purchase|nav|allotment|deal)( execution)? date\b/, /^date\b/],
+  side: [/^(action|buy sell|side|type|(transaction|trade|order) type|transaction)$/],
+  units: [/^(quantity|qty|units|(executed|traded|filled|trade) (quantity|qty)|units allotted)$/],
+  price: [/^(transaction|trade|execution|executed|average|avg)? ?(price|rate|nav)\b/, /^nav\b/],
+  amount: [/^(value|amount|(trade|transaction|order|total) (value|amount))\b/],
+  status: [/^(order |transaction )?status$/],
+}
+const BUY = /^(b|buy|bought|purchase|sip|allot|switch ?in|additional|bonus|reinvest|dividend reinvest|transfer in)/
+const SELL = /^(s|sell|sold|sale|redeem|redemption|switch ?out|swp|transfer out)\b/
+
+/** Reads dated purchases and sales: ICICI Direct's transactions file, or Groww's order history. */
+export async function parseTrades(file: File): Promise<Parsed<TradeRow>> {
+  const table = findTable(await readGrids(file), TRADE_FIELDS, [['name'], ['on'], ['side'], ['units'], ['price', 'amount']])
+  if (!table) throw new Error('No transactions found. The file needs columns for name, date, buy or sell, quantity, and price.')
+  const { cols, body, covers } = table
+  const rows: TradeRow[] = []
+  let skipped = 0
+  for (const r of body) {
+    const name = text(r[cols.name])
+    if (!name || isTotal(name) || r.filter(c => text(c)).length < 3) continue
+    if (cols.status != null && /cancel|reject|fail|pending|expired/i.test(text(r[cols.status]))) continue
+    const kind = norm(r[cols.side]), units = num(r[cols.units]), amount = num(r[cols.amount]), traded_on = date(r[cols.on])
+    const side = SELL.test(kind) ? 'sell' : BUY.test(kind) ? 'buy' : null
+    const price = num(r[cols.price]) ?? (amount != null && units ? Math.abs(amount / units) : null)
+    if (!side || !units || price == null || price < 0 || !traded_on) { skipped++; continue }
+    rows.push({ name, code: text(r[cols.code]) || null, isin: text(r[cols.isin]) || null, traded_on, side, units: Math.abs(units), price })
+  }
+  if (!rows.length) throw new Error('The table was found, but no transactions could be read.')
   return { rows, skipped, covers }
 }
 

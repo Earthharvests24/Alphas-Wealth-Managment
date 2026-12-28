@@ -4,7 +4,7 @@ import type { Session } from '@supabase/supabase-js'
 import { asOf, day, fullDay, fyLabel, fyOf, loadPortfolio, supabase, type Portfolio } from './data'
 import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pages'
 import { InsurancePage, PpfPage } from './accounts'
-import { HoldingsPage } from './holdings'
+import { HoldingDetail, HoldingsPage } from './holdings'
 import { ManagePage } from './manage'
 import './styles.css'
 
@@ -23,8 +23,8 @@ const NAV: [string, string, ReactNode][] = [
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
   'overview': { title: 'Wealth overview', sub: 'Equity, mutual funds, PPF and insurance in one place.', view: p => <Overview p={p} /> },
-  'equity': { title: 'Equity', sub: 'Every stock and exchange-traded fund you hold, and how each one is doing.', view: p => <HoldingsPage key="stock" p={p} cls="stock" /> },
-  'mutual-funds': { title: 'Mutual funds', sub: 'Every fund you hold, and how each one is doing.', view: p => <HoldingsPage key="mutual_fund" p={p} cls="mutual_fund" /> },
+  'equity': { title: 'Equity', sub: 'Every stock you hold. Tap one for its full history.', view: p => <HoldingsPage key="stock" p={p} cls="stock" /> },
+  'mutual-funds': { title: 'Mutual funds', sub: 'Every fund you hold. Tap one for each instalment.', view: p => <HoldingsPage key="mutual_fund" p={p} cls="mutual_fund" /> },
   'ppf': { title: 'PPF and EPF', sub: 'Add each account from its passbook, and update the balance when it changes.', view: (p, reload) => <PpfPage p={p} reload={reload} /> },
   'insurance': { title: 'Insurance', sub: 'Keep your life, health and other policies in one place.', view: (p, reload) => <InsurancePage p={p} reload={reload} /> },
   'capital-gains': { title: 'Capital gains', sub: 'Realised and unrealised gains, tax estimate and ways to lower it.', view: p => <CapitalGains p={p} /> },
@@ -69,6 +69,8 @@ function Shell() {
   }
 
   const page = PAGES[pageId]
+  const cls = pageId === 'equity' ? 'stock' : pageId === 'mutual-funds' ? 'mutual_fund' : null
+  const item = cls && section ? portfolio.holdings.find(h => String(h.id) === section && h.asset_class === cls) : undefined
   const empty = !portfolio.holdings.length && !portfolio.sales.length && !portfolio.policies.length
   const sample = [...portfolio.holdings, ...portfolio.sales, ...portfolio.policies].some(r => r.is_sample)
   const latest = new Map<string, string>()
@@ -88,7 +90,7 @@ function Shell() {
       <nav aria-label="Main">
         <div className="brand">ALPHA</div>
         {NAV.map(([to, label, icon]) => (
-          <a key={to} href={`#/${to}`} aria-current={route === to ? 'page' : undefined}>
+          <a key={to} href={`#/${to}`} aria-current={pageId === to ? 'page' : undefined}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icon}</svg>{label}
           </a>
         ))}
@@ -103,7 +105,7 @@ function Shell() {
       </nav>
       <main>
         <header>
-          <div><h1>{page.title}</h1><p>{page.sub}</p></div>
+          <div><h1>{item?.name ?? page.title}</h1><p>{item ? [item.code, item.account, item.units != null && `${item.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${cls === 'stock' ? 'shares' : 'units'}`].filter(Boolean).join(' · ') : page.sub}</p></div>
           <div className="asof">As of {fullDay(date)} · {fyLabel(fyOf(date))}</div>
         </header>
         {error && <p className="error" role="alert">{error}</p>}
@@ -118,7 +120,7 @@ function Shell() {
                 <button className="btn" disabled={busy} onClick={() => void run('load_sample_data')}>Load sample portfolio</button>
               </div>
             </section>
-          : page.view(portfolio, reload)}
+          : item ? <HoldingDetail key={item.id} p={portfolio} h={item} /> : page.view(portfolio, reload)}
       </main>
     </div>
   )

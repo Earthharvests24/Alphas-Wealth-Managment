@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { coverText, deleteHoldings, deletePoint, deletePolicies, deleteSales, fullDay, fyLabel, fyOf, isPolicyValue, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
+import { coverText, deleteHoldings, deletePoint, deletePolicies, deleteSales, deleteTrades, fullDay, fyLabel, fyOf, isPolicyValue, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
 
 const KIND: Record<AssetClass, string> = { mutual_fund: 'Mutual funds', stock: 'Stocks', ppf_epf: 'PPF and EPF', gold: 'Gold', cash: 'Cash', other: 'Other' }
 
@@ -45,6 +45,10 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
     remove: () => deleteSales(rows, true),
     rows: rows.map(r => ({ key: String(r.id), name: `${r.asset}, sold ${fullDay(r.sold_on)}`, amount: signed(r.gain), remove: () => deleteSales([r], false) })),
   }))
+  const trades: Group[] = groupBy(p.trades, t => `${t.account} · ${KIND[t.asset_class]}`).map(([title, rows]) => ({
+    key: 't' + title, title, detail: count(rows.length), remove: () => deleteTrades(rows, true),
+    rows: [...rows].sort((a, b) => b.traded_on.localeCompare(a.traded_on)).map(r => ({ key: String(r.id), name: `${r.name}, ${r.side === 'buy' ? 'bought' : 'sold'} ${fullDay(r.traded_on)}`, amount: rupees(r.units * r.price), remove: () => deleteTrades([r], false) })),
+  }))
   const policies: Group[] = p.policies.length ? [{
     key: 'p', title: 'Insurance policies', detail: count(p.policies.length), remove: () => deletePolicies(p.policies),
     rows: p.policies.map(x => ({ key: String(x.id), name: x.name, amount: coverText(x), remove: () => deletePolicies([x]) })),
@@ -76,6 +80,7 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
     {state && <p className={state.t} role="status">{state.msg}</p>}
     {section('Holdings', 'Grouped by account. If a statement went into the wrong box, delete that group and upload it in the right one.', holdings)}
     {section('Capital gains', 'Grouped by account and financial year.', sales)}
+    {trades.length > 0 && section('Transaction history', 'Purchases and sales behind each stock and fund.', trades)}
     {section('Insurance', 'Policies you entered, with any current value.', policies)}
     {section('Net worth history', 'Deleting holdings corrects today. Remove an earlier day here if it was recorded with wrong data.', history)}
   </div>
