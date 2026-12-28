@@ -22,6 +22,18 @@ const known = (rows: Row[], pick: (r: Row) => number | null) => {
   return values.length ? sum(values, v => v) : null
 }
 
+/** The holdings that made or lost the most money, longest bar first. */
+function Gains({ rows, stock }: { rows: Row[]; stock: boolean }) {
+  const top = [...rows].sort((a, b) => Math.abs(b.gain) - Math.abs(a.gain)).slice(0, 12).sort((a, b) => b.gain - a.gain)
+  const most = Math.max(0, ...top.map(r => r.gain)), least = Math.min(0, ...top.map(r => r.gain)), span = most - least
+  if (top.length < 2 || !span) return null
+  const zero = (-least / span) * 100
+  return <section className="card"><h2>Gain or loss from each {stock ? 'stock' : 'fund'}</h2>{rows.length > top.length && <p className="sub" style={{ marginBottom: 0 }}>The {top.length} that moved the most money.</p>}
+    <div className="gains">{top.map(r => { const w = (Math.abs(r.gain) / span) * 100, loss = r.gain < 0
+      return <div key={r.id}><span>{r.name}</span><div className="track"><i style={{ left: `${loss ? zero - w : zero}%`, width: `${w}%`, borderRadius: loss ? '4px 0 0 4px' : '0 4px 4px 0', background: loss ? 'var(--down)' : undefined }} /><u style={{ left: `${zero}%` }} /></div><b className="r">{signed(r.gain)}</b></div> })}</div>
+  </section>
+}
+
 export function HoldingsPage({ p, cls }: { p: Portfolio; cls: Cls }) {
   const [sort, setSort] = useState<{ key: Key; down: boolean }>({ key: 'value', down: true })
   const [account, setAccount] = useState('')
@@ -77,7 +89,7 @@ export function HoldingsPage({ p, cls }: { p: Portfolio; cls: Cls }) {
           <th scope="row"><a href={`#/${ROUTE[cls]}/${r.id}`}>{r.name}</a><span className="small">{[r.code, r.account, r.folios && `${r.folios.length} folios`].filter(Boolean).join(' · ')}</span></th>
           <td>{count(r.units)}</td><td>{count(r.overYear)}</td><td>{paise(r.avg)}</td>
           <td>{paise(r.price)}{r.day_change != null && <div className={`small ${tone(r.day_change)}`}>{pct(r.day_change, 2)}</div>}</td>
-          <td>{rupees(r.invested)}</td><td className="name">{rupees(r.value)}</td>
+          <td>{rupees(r.invested)}</td><td className="name">{rupees(r.value)}{T.value > 0 && <span className="part" title={`${pct((r.value / T.value) * 100, 1, false)} of your ${stock ? 'stocks' : 'funds'}`}><i style={{ width: `${(r.value / T.value) * 100}%` }} /></span>}</td>
           <td className={tone(r.today)}>{gainText(r.today)}</td><td className={tone(r.gain)}>{signed(r.gain)}</td>
           <td className={`name ${tone(r.ret)}`}>{r.ret == null ? '—' : pct(r.ret)}</td><td className={tone(r.real)}>{gainText(r.real)}</td>
         </tr>)}</tbody>
@@ -86,6 +98,7 @@ export function HoldingsPage({ p, cls }: { p: Portfolio; cls: Cls }) {
       {!rows.length && <p className="empty">Nothing matches.</p>}
       <p className="small" style={{ marginTop: 12 }}>Tap a name to see every purchase and sale. Tap a heading to sort. Prices are from your last upload, not live.{mine.some(r => r.folios) && ' A fund held in several folios is added up into one row. Tap it to see each folio.'}{mine.some(r => r.overYear == null) && ' Held over 1 yr needs purchase dates from your transaction report.'}</p>
     </section>
+    <Gains rows={rows} stock={stock} />
   </div>
 }
 

@@ -1,18 +1,19 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import {
   accountLabel, asOf, cashInfo, cashParts, isStale, capitalGains, comingUp, dueDay, advanceText, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, isProperty, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
 } from './data'
 import { propertiesOf } from './propertyData'
+import { Icon } from './icons'
 import { parseHoldings, parseSales, parseTrades, type Covers } from './statements'
 
 const CLASSES: Record<AssetClass, { label: string; one: string; color: string }> = {
-  mutual_fund: { label: 'Mutual funds', one: 'Mutual fund', color: '#1F4D43' },
-  stock: { label: 'Stocks', one: 'Stock', color: '#7FB08F' },
-  ppf_epf: { label: 'PPF and EPF', one: 'Government scheme', color: '#F4A98B' },
-  gold: { label: 'Gold', one: 'Gold', color: '#E4B85C' },
-  cash: { label: 'Cash and FDs', one: 'Cash', color: '#6F8FA8' },
-  other: { label: 'Insurance and other', one: 'Other', color: '#D5D0C2' },
+  mutual_fund: { label: 'Mutual funds', one: 'Mutual fund', color: '#00A3E0' },
+  stock: { label: 'Stocks', one: 'Stock', color: '#12A87B' },
+  ppf_epf: { label: 'PPF and EPF', one: 'Government scheme', color: '#8F7BF0' },
+  gold: { label: 'Gold', one: 'Gold', color: '#93A0B8' },
+  cash: { label: 'Cash and FDs', one: 'Cash', color: '#C08F00' },
+  other: { label: 'Insurance and other', one: 'Other', color: '#E0609A' },
 }
 const tone = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '')
 type Tone = 'good' | 'warn' | 'bad'
@@ -24,7 +25,7 @@ const Bar = ({ share }: { share: number }) => <div className="bar"><div style={{
 
 const RANGES = [['1W', 7], ['1M', 30], ['3M', 91], ['1Y', 365], ['ALL', Infinity]] as const
 
-function NetWorth({ p, total, choice, only }: { p: Portfolio; total: number; choice?: ReactNode; only: boolean }) {
+function NetWorth({ p, choice, only }: { p: Portfolio; choice?: ReactNode; only: boolean }) {
   const [range, setRange] = useState<string>('1M')
   const days = RANGES.find(r => r[0] === range)![1]
   const last = Date.parse(asOf(p))
@@ -42,13 +43,26 @@ function NetWorth({ p, total, choice, only }: { p: Portfolio; total: number; cho
   const ticks = Math.round((top - bottom) / step)
   const labels = [...new Set([0, 1, 2, 3, 4].map(i => pts[Math.round((i * (pts.length - 1)) / 4)]?.on_date))]
 
+  // Which date the marker sits on: the latest, until the reader points at another.
+  const [picked, setPicked] = useState<string | null>(null)
+  const at = Math.max(0, picked ? pts.findIndex(x => x.on_date === picked) : pts.length - 1)
+  const left = (i: number) => ((Date.parse(pts[i].on_date) - t0) / span) * 100
+  const point = (e: PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect(), x = ((e.clientX - box.left) / box.width) * 100
+    setPicked(pts[pts.reduce((best, _, i) => (Math.abs(left(i) - x) < Math.abs(left(best) - x) ? i : best), 0)].on_date)
+  }
+  const step1 = (e: KeyboardEvent) => {
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: pts.length - 1 }[e.key]
+    if (to == null) return
+    e.preventDefault(); setPicked(pts[Math.min(pts.length - 1, Math.max(0, to))].on_date)
+  }
+
   return (
-    <section className="card worth">
+    <section className="card worth wide" style={{ gap: 0 }}>
       <div className="split">
-        <div className="label">YOUR NET WORTH</div>
-        <div className="ranges">{RANGES.map(([r]) => <button key={r} aria-pressed={r === range} onClick={() => setRange(r)}>{r}</button>)}</div>
+        <h2>Your net worth over time</h2>
+        <div className="ranges" role="group" aria-label="Period">{RANGES.map(([r]) => <button key={r} aria-pressed={r === range} onClick={() => { setRange(r); setPicked(null) }}>{r}</button>)}</div>
       </div>
-      <div className="total">{rupees(total)}</div>
       {choice}
       {only ? <p className="sub" style={{ margin: '12px 0 0' }}>Only money you could use fairly quickly. Property is left out, so the chart is hidden.</p>
         : change == null
@@ -56,24 +70,45 @@ function NetWorth({ p, total, choice, only }: { p: Portfolio; total: number; cho
         : <>
             <div className="change">
               <span className={`pill ${change < 0 ? 'bad' : 'good'}`}>{pct((change / pts[0].value) * 100)}</span>
-              <b>{signed(change)}</b><span>since {day(pts[0].on_date)}</span>
+              <b>{signed(change)}</b><span className="small">since {day(pts[0].on_date)}</span>
             </div>
             <div className="chart">
-              <div className="plot">
-                <svg viewBox="0 0 600 180" preserveAspectRatio="none" width="100%" height="180" role="img" aria-label={`Net worth went from ${short(pts[0].value)} to ${short(pts.at(-1)!.value)}`}>
-                  {Array.from({ length: ticks - 1 }, (_, i) => <path key={i} d={`M0,${((i + 1) * 180) / ticks}H600`} stroke="#D3E2D5" vectorEffect="non-scaling-stroke" />)}
-                  <path d={`${line}L600,180L0,180Z`} fill="var(--accent)" fillOpacity=".14" />
+              <div className="yaxis">{Array.from({ length: ticks + 1 }, (_, i) => <span key={i}>{short(top - i * step)}</span>)}</div>
+              <div className="plot" role="slider" tabIndex={0} aria-label="Net worth by date" aria-valuemin={1} aria-valuemax={pts.length} aria-valuenow={at + 1} aria-valuetext={`${fullDay(pts[at].on_date)}, ${rupees(pts[at].value)}`}
+                onPointerMove={point} onPointerDown={point} onKeyDown={step1}>
+                <svg viewBox="0 0 600 180" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
+                  {Array.from({ length: ticks + 1 }, (_, i) => <path key={i} d={`M0,${(i * 180) / ticks}H600`} stroke="var(--line)" vectorEffect="non-scaling-stroke" />)}
+                  <path d={`${line}L600,180L0,180Z`} fill="var(--tint)" />
                   <path d={line} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
                 </svg>
-                <div className="dot" style={{ top: y(pts.at(-1)!.value) }} />
+                <div className="cross" style={{ left: `${left(at)}%` }} />
+                <div className="dot" style={{ left: `${left(at)}%`, top: `${(y(pts[at].value) / 180) * 100}%` }} />
+                <div className="tip" style={{ left: `${left(at)}%`, top: `${(y(pts[at].value) / 180) * 100}%`, transform: `translate(-${left(at)}%, -50px)` }}><b>{short(pts[at].value)}</b> {day(pts[at].on_date)}</div>
               </div>
-              <div className="yaxis">{Array.from({ length: ticks + 1 }, (_, i) => <span key={i}>{short(top - i * step)}</span>)}</div>
             </div>
             <div className="xaxis">{labels.map(d => <span key={d}>{day(d)}</span>)}</div>
           </>}
     </section>
   )
 }
+
+/** What went in beside what it is worth, for each kind of asset. */
+function PutIn({ groups }: { groups: { name: string; full: string; paid: number; worth: number }[] }) {
+  const [at, setAt] = useState(0)
+  if (!groups.length) return null
+  const g = groups[Math.min(at, groups.length - 1)], peak = Math.max(...groups.flatMap(x => [x.paid, x.worth])), gain = g.worth - g.paid
+  return <section className="card">
+    <h2>What you put in, and what it is worth</h2>
+    <div className="row" style={{ margin: '12px 0 10px', gap: '6px 18px' }}><span className="key"><i style={{ background: 'var(--past)' }} />You put in</span><span className="key"><i style={{ background: 'var(--accent)' }} />Worth now</span></div>
+    <p style={{ fontSize: 13, lineHeight: 1.5, minHeight: 40 }} aria-live="polite"><b>{g.full}:</b> you put in {short(g.paid)}, worth {short(g.worth)} now. That is {short(Math.abs(gain))} {gain < 0 ? 'less' : 'more'}.</p>
+    <div className="pairs">{groups.map((x, i) => <button key={x.name} aria-pressed={x === g} aria-label={`${x.full}: put in ${short(x.paid)}, worth ${short(x.worth)}`} onPointerEnter={() => setAt(i)} onFocus={() => setAt(i)} onClick={() => setAt(i)}>
+      <i style={{ height: `${(x.paid / peak) * 100}%` }} /><i style={{ height: `${(x.worth / peak) * 100}%` }} /></button>)}</div>
+    <div className="under">{groups.map(x => <span key={x.name}>{x.name}<br /><b className={tone(x.worth - x.paid)}>{pct((x.worth / x.paid - 1) * 100)}</b></span>)}</div>
+  </section>
+}
+
+const Kpi = ({ icon, label, value, first, children }: { icon: string; label: string; value: string; first?: boolean; children: ReactNode }) =>
+  <div className={`kpi ${first ? 'first' : ''}`}><div className="icon"><Icon name={icon} size={21} /></div><div style={{ minWidth: 0 }}>{label}<div className={`big ${first ? 'total' : ''}`}>{value}</div>{children}</div></div>
 
 export function Overview({ p }: { p: Portfolio }) {
   const [without, setWithout] = useState(false)
@@ -101,41 +136,83 @@ export function Overview({ p }: { p: Portfolio }) {
   const cover = sum(health, healthCover)
   const upcoming = comingUp(p)
 
+  const market = p.holdings.filter(h => h.asset_class === 'stock' || h.asset_class === 'mutual_fund')
+  const marketPaid = sum(market, h => h.invested), marketGain = sum(market, h => h.value) - marketPaid
+  const safe = [...ppf, ...cash.fd, ...idle]
+  const group = (name: string, full: string, rows: Portfolio['holdings']) => { const known = rows.filter(h => h.invested > 0); return { name, full, paid: sum(known, h => h.invested), worth: sum(known, h => h.value) } }
+  const groups = [
+    group('Funds', 'Mutual funds', p.holdings.filter(h => h.asset_class === 'mutual_fund')),
+    group('Stocks', 'Stocks', p.holdings.filter(h => h.asset_class === 'stock')),
+    ...(without ? [] : [{ name: 'Property', full: 'Property, before any loan', paid: sum(owned, o => o.c.paid), worth: sum(owned, o => o.c.worth) }]),
+    group('PPF, EPF', 'PPF and EPF', ppf),
+    group('Gold', 'Gold', p.holdings.filter(h => h.asset_class === 'gold')),
+    group('FDs', 'Fixed deposits', cash.fd),
+  ].filter(x => x.paid > 0)
+
   const classes = (Object.keys(CLASSES) as AssetClass[])
     .map(c => ({ ...CLASSES[c], value: sum(p.holdings.filter(h => h.asset_class === c && !isProperty(h)), h => h.value) }))
-    .concat(without ? [] : [{ label: 'Property', one: 'Property', color: '#8A5A44', value: sum(owned, o => o.h.value) }])
+    .concat(without ? [] : [{ label: 'Property', one: 'Property', color: '#D9822B', value: sum(owned, o => o.h.value) }])
     .map(c => ({ ...c, share: total ? (c.value / total) * 100 : 0 }))
     .filter(c => c.share > 0)
   let offset = 0
 
   return (
-    <div className="cols">
-      <div className="wide">
-        <NetWorth p={p} total={total} only={without} choice={owned.length > 0 && <div className="tabs" role="group" aria-label="Net worth view" style={{ marginTop: 12 }}>
-          {[false, true].map(w => <button key={String(w)} className={`btn ${without === w ? 'primary' : ''}`} aria-pressed={without === w} onClick={() => setWithout(w)}>{w ? 'Without property' : 'With property'}</button>)}</div>} />
+    <div className="stack">
+      <section className="kpis" aria-label="Summary">
+        <Kpi first icon="overview" label={without ? 'Total wealth, without property' : 'Total wealth'} value={rupees(total)}>{p.holdings.length} {p.holdings.length === 1 ? 'holding' : 'holdings'}</Kpi>
+        <Kpi icon="equity" label="Equity and funds" value={short(sum(market, h => h.value))}>{marketPaid > 0 ? <span className={tone(marketGain)}>{marketGain < 0 ? '▼' : '▲'} {short(Math.abs(marketGain))}, {pct((marketGain / marketPaid) * 100)}</span> : 'Nothing imported yet'}</Kpi>
+        <Kpi icon="property" label="Property" value={short(sum(owned, o => o.h.value))}>{!owned.length ? 'None recorded' : loans ? `After ${short(loans)} of loans` : 'No loans'}</Kpi>
+        <Kpi icon="ppf" label="Safe savings" value={short(sum(safe, h => h.value))}>PPF, EPF, bank and FDs</Kpi>
+      </section>
 
-        <section className="row">
-          <div className="tile peach">
+      <div className="cols" style={{ alignItems: 'stretch' }}>
+        <NetWorth p={p} only={without} choice={owned.length > 0 && <div className="tabs" role="group" aria-label="Net worth view" style={{ marginTop: 12 }}>
+          {[false, true].map(w => <button key={String(w)} className={`btn ${without === w ? 'primary' : ''}`} aria-pressed={without === w} onClick={() => setWithout(w)}>{w ? 'Without property' : 'With property'}</button>)}</div>} />
+        <section className="card" style={{ flex: '1 1 300px', minWidth: 0 }}>
+          <h2 style={{ marginBottom: 16 }}>Asset allocation</h2>
+          <div className="row" style={{ gap: 20, alignItems: 'center', justifyContent: 'center' }}>
+            <div className="donut">
+              <svg viewBox="0 0 160 160" width="170" height="170" role="img" aria-label={'Allocation: ' + classes.map(c => `${c.label} ${c.share.toFixed(0)} percent`).join(', ')}>
+                {classes.map(c => {
+                  const dash = Math.max(0.3, c.share - (classes.length > 1 ? 0.6 : 0))
+                  const el = <circle key={c.label} cx="80" cy="80" r="60" fill="none" stroke={c.color} strokeWidth="22" pathLength="100" strokeDasharray={`${dash} ${100 - dash}`} strokeDashoffset={-offset} />
+                  offset += c.share
+                  return el
+                })}
+              </svg>
+              <div><span style={{ fontFamily: 'var(--head)', fontWeight: 600, fontSize: 20 }}>{short(total)}</span><span className="small">Net worth</span></div>
+            </div>
+            <div style={{ flex: '1 1 220px', display: 'grid', gap: 10 }}>
+              {classes.map(c => <div className="key" key={c.label}><i style={{ background: c.color }} /><span>{c.label}</span><span className="small" style={{ flex: 'none' }}>{short(c.value)}</span><b className="r" style={{ width: 40 }}>{c.share.toFixed(0)}%</b></div>)}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section className="row">
+          <div className="tile">
             <div className="t">Total gain</div><div className="big">{signed(gain)}</div>
-            {invested > 0 && <><span className="pill white">{pct((gain / invested) * 100)}</span> on {short(invested)} invested</>}
+            {invested > 0 && <><span className="pill good">{pct((gain / invested) * 100)}</span> on {short(invested)} invested</>}
           </div>
           <div className="tile">
             <div className="t">XIRR, all accounts</div>
             <div className="big">{p.stats?.xirr != null ? pct(p.stats.xirr, 1, false) : '—'}</div>
             {p.stats?.xirr != null && p.stats.benchmark_xirr != null
-              ? <><span className="pill white">{pct(p.stats.xirr - p.stats.benchmark_xirr).replace('%', ' pts')}</span> vs Nifty 50 TRI</>
+              ? <><span className="pill good">{pct(p.stats.xirr - p.stats.benchmark_xirr).replace('%', ' pts')}</span> vs Nifty 50 TRI</>
               : 'Needs your full transaction history'}
           </div>
-          <div className="tile peach">
+          <div className="tile">
             <div className="t">Goals progress</div>
             <div className="big">{p.goals.length ? `${onTrack} of ${p.goals.length} on track` : 'No goals yet'}</div>
             {p.goals.length > 0 && <><Bar share={onTrack / p.goals.length} />{p.goals.filter(g => g.note).map(g => <div key={g.id}>{g.note}</div>)}</>}
           </div>
         </section>
 
+      <div className="cols">
+        <div className="wide">
         <section id="assets" className="card">
           <div className="split" style={{ marginBottom: 12 }}><h2>Your assets</h2><span className="tabs"><a className="more" href="#/equity">All equity</a><a className="more" href="#/mutual-funds">All mutual funds</a></span></div>
-          <div className="scroll"><table style={{ minWidth: 540 }}>
+          <div className="scroll"><table className="assets">
             <thead><tr><th>Asset</th><th>Account</th><th className="r">1Y return</th><th className="r">Value</th></tr></thead>
             <tbody>
               {top.map(h => <tr key={h.id}>
@@ -151,7 +228,13 @@ export function Overview({ p }: { p: Portfolio }) {
             </tbody>
           </table></div>
         </section>
-
+        <PutIn groups={groups} />
+        </div>
+        <aside>
+        {upcoming.length > 0 && <section className="card">
+          <h2 style={{ marginBottom: 6 }}>Coming up</h2>
+          <table><tbody>{upcoming.map(r => <tr key={r.key}><td style={{ width: 72 }}><b>{dueDay(r.due_on)}</b></td><td>{r.body}</td></tr>)}</tbody></table>
+        </section>}
         <section className="card">
           <h2>Health checks</h2>
           <div className="notes">
@@ -166,42 +249,20 @@ export function Overview({ p }: { p: Portfolio }) {
               : <Note t="warn" k="Tax">You have used this year's ₹1.25 L long-term exemption. Further long-term gains are taxed at 12.5%.</Note>}
           </div>
         </section>
+
+        <section id="insurance" className="card">
+          <div className="split"><h2>Insurance</h2>{p.policies.length > 0 && <span className="small">{rupees(sum(p.policies, x => x.annual_premium))} premium a year</span>}</div>
+          {p.policies.length > 0 && <p className="sub">Life cover {short(sum(p.policies, lifeCover))} · Health cover {short(cover)}</p>}
+          {p.policies.length ? <table style={{ marginTop: 10 }}><tbody>{p.policies.map(x => <tr key={x.id}>
+            <td><span className="name">{x.name}</span><br /><span className="small">{x.advance && <>{advanceText(x.advance)}{x.due_note && <br />}</>}{x.due_note}{policyValue(p, x.id) && <>{(x.due_note || x.advance) && <br />}Worth {short(policyValue(p, x.id)!.value)} today</>}</span></td>
+            <td className="r"><span className="name">{coverText(x)}</span><br /><span className="small">{rupees(x.annual_premium)} a year</span></td>
+          </tr>)}</tbody></table> : <p className="empty">No policies recorded.</p>}
+          <a className="more" style={{ display: 'inline-block', marginTop: 12 }} href="#/insurance">Add or update</a>
+        </section>
+        </aside>
       </div>
 
-      <aside>
-        <section className="card">
-          <h2 style={{ marginBottom: 16 }}>Asset allocation</h2>
-          <div className="row" style={{ gap: 20, alignItems: 'center', justifyContent: 'center' }}>
-            <div className="donut">
-              <svg viewBox="0 0 160 160" width="170" height="170" role="img" aria-label={'Allocation: ' + classes.map(c => `${c.label} ${c.share.toFixed(0)} percent`).join(', ')}>
-                {classes.map(c => {
-                  const dash = Math.max(0.3, c.share - (classes.length > 1 ? 0.6 : 0))
-                  const el = <circle key={c.label} cx="80" cy="80" r="60" fill="none" stroke={c.color} strokeWidth="22" pathLength="100" strokeDasharray={`${dash} ${100 - dash}`} strokeDashoffset={-offset} />
-                  offset += c.share
-                  return el
-                })}
-              </svg>
-              <div><span style={{ fontFamily: 'Fraunces,Georgia,serif', fontSize: 22 }}>{short(total)}</span><span className="small">Net worth</span></div>
-            </div>
-            <div style={{ flex: '1 1 170px', display: 'grid', gap: 10 }}>
-              {classes.map(c => <div className="key" key={c.label}><i style={{ background: c.color }} /><span>{c.label}</span><span className="r">{c.share.toFixed(0)}%</span></div>)}
-            </div>
-          </div>
-        </section>
-
-        <section id="ppf" className="card">
-          <div className="split" style={{ marginBottom: 14 }}><h2>PPF and EPF accounts</h2><a className="more" href="#/ppf">Add or update</a></div>
-          {ppf.length ? <>
-            <div className="split"><div className="big">{short(sum(ppf, h => h.value))}</div><span className="small">{ppf.length} {ppf.length === 1 ? 'account' : 'accounts'}</span></div>
-            {ppf.filter(h => h.deposited_this_fy != null).map(h => <div key={h.id} style={{ marginTop: 16, fontSize: 13 }}>
-              <div className="split"><span>Deposited this year, {h.name}</span><span className="small">{short(h.deposited_this_fy!)} of ₹1.5 L</span></div>
-              <Bar share={h.deposited_this_fy! / 150000} />
-              {h.matures_on && <p className="small" style={{ marginTop: 8 }}>Matures {month(h.matures_on)}.</p>}
-            </div>)}
-            <p className="small" style={{ marginTop: 8 }}>Deposit by the 5th of a month to earn that month's interest.</p>
-          </> : <p className="empty">No PPF or EPF accounts recorded.</p>}
-        </section>
-
+      <div className="minis">
         <section id="property" className="card">
           <div className="split" style={{ marginBottom: 14 }}><h2>Property</h2><a className="more" href="#/property">Add or update</a></div>
           {owned.length ? <><div className="big">{short(sum(owned, o => o.h.value))}</div>
@@ -226,21 +287,19 @@ export function Overview({ p }: { p: Portfolio }) {
           </> : <p className="empty">No bank accounts or FDs recorded.</p>}
         </section>
 
-        <section id="insurance" className="card">
-          <div className="split"><h2>Insurance</h2>{p.policies.length > 0 && <span className="small">{rupees(sum(p.policies, x => x.annual_premium))} premium a year</span>}</div>
-          {p.policies.length > 0 && <p className="sub">Life cover {short(sum(p.policies, lifeCover))} · Health cover {short(cover)}</p>}
-          {p.policies.length ? <table style={{ marginTop: 10 }}><tbody>{p.policies.map(x => <tr key={x.id}>
-            <td><span className="name">{x.name}</span><br /><span className="small">{x.advance && <>{advanceText(x.advance)}{x.due_note && <br />}</>}{x.due_note}{policyValue(p, x.id) && <>{(x.due_note || x.advance) && <br />}Worth {short(policyValue(p, x.id)!.value)} today</>}</span></td>
-            <td className="r"><span className="name">{coverText(x)}</span><br /><span className="small">{rupees(x.annual_premium)} a year</span></td>
-          </tr>)}</tbody></table> : <p className="empty">No policies recorded.</p>}
-          <a className="more" style={{ display: 'inline-block', marginTop: 12 }} href="#/insurance">Add or update</a>
+        <section id="ppf" className="card">
+          <div className="split" style={{ marginBottom: 14 }}><h2>PPF and EPF accounts</h2><a className="more" href="#/ppf">Add or update</a></div>
+          {ppf.length ? <>
+            <div className="split"><div className="big">{short(sum(ppf, h => h.value))}</div><span className="small">{ppf.length} {ppf.length === 1 ? 'account' : 'accounts'}</span></div>
+            {ppf.filter(h => h.deposited_this_fy != null).map(h => <div key={h.id} style={{ marginTop: 16, fontSize: 13 }}>
+              <div className="split"><span>Deposited this year, {h.name}</span><span className="small">{short(h.deposited_this_fy!)} of ₹1.5 L</span></div>
+              <Bar share={h.deposited_this_fy! / 150000} />
+              {h.matures_on && <p className="small" style={{ marginTop: 8 }}>Matures {month(h.matures_on)}.</p>}
+            </div>)}
+            <p className="small" style={{ marginTop: 8 }}>Deposit by the 5th of a month to earn that month's interest.</p>
+          </> : <p className="empty">No PPF or EPF accounts recorded.</p>}
         </section>
-
-        {upcoming.length > 0 && <section className="card">
-          <h2 style={{ marginBottom: 6 }}>Coming up</h2>
-          <table><tbody>{upcoming.map(r => <tr key={r.key}><td style={{ width: 72 }}><b>{dueDay(r.due_on)}</b></td><td>{r.body}</td></tr>)}</tbody></table>
-        </section>}
-      </aside>
+      </div>
     </div>
   )
 }
@@ -269,21 +328,21 @@ export function CapitalGains({ p }: { p: Portfolio }) {
     <div className="cols">
       <div className="wide">
         <div className="row">
-          <div className="tile peach"><div className="t">Short-term gains</div><div className="big">{rupees(g.short)}</div>Taxed at 20%: {rupees(Math.max(0, g.short) * 0.2)}</div>
+          <div className="tile"><div className="t">Short-term gains</div><div className="big">{rupees(g.short)}</div>Taxed at 20%: {rupees(Math.max(0, g.short) * 0.2)}</div>
           <div className="tile"><div className="t">Long-term gains</div><div className="big">{rupees(g.long)}</div>{g.exemptionLeft > 0 ? 'Under' : 'Above'} the ₹1.25 L yearly exemption</div>
-          <div className="tile peach"><div className="t">Estimated tax so far</div><div className="big">{rupees(g.tax)}</div>Includes 4% cess. Excludes surcharge and earlier years' losses</div>
+          <div className="tile"><div className="t">Estimated tax so far</div><div className="big">{rupees(g.tax)}</div>Includes 4% cess. Excludes surcharge and earlier years' losses</div>
           <div className="tile"><div className="t">Unrealised gains</div><div className="big">{short(unrealised)}</div>{knowsTerm ? `${short(unrealised - shortPart)} long term, ${short(shortPart)} short term` : 'Excludes PPF, EPF and insurance'}</div>
         </div>
 
         <section className="card">
           <h2>Gains booked this year</h2>
           <div className="row" style={{ margin: '8px 0 14px' }}>
-            <span className="key"><i style={{ background: '#F4A98B' }} />Short term</span><span className="key"><i style={{ background: 'var(--accent)' }} />Long term</span>
+            <span className="key"><i style={{ background: 'var(--other)' }} />Short term</span><span className="key"><i style={{ background: 'var(--accent)' }} />Long term</span>
           </div>
           <div className="scroll"><div style={{ minWidth: 480 }}>
             <div className="months">{months.map(m => <div key={m.label}>
               {(m.s !== 0 || m.l !== 0) && <span style={{ marginBottom: 3 }}>{short(m.s + m.l)}</span>}
-              <div className="col">{([[m.s, '#F4A98B'], [m.l, 'var(--accent)']] as const).filter(([v]) => v).map(([v, c]) =>
+              <div className="col">{([[m.s, 'var(--other)'], [m.l, 'var(--accent)']] as const).filter(([v]) => v).map(([v, c]) =>
                 <div key={c} style={{ height: Math.max(3, (Math.abs(v) / peak) * 120), background: c, opacity: v < 0 ? 0.35 : 1 }} title={signed(v)} />)}</div>
             </div>)}</div>
             <div className="months" style={{ border: 0 }}>{months.map(m => <div key={m.label} style={{ height: 24, fontSize: 12 }}>{m.label}</div>)}</div>
@@ -359,7 +418,7 @@ export function Reports({ p }: { p: Portfolio }) {
       </section>
       <section id="quarterly" className="card">
         <h2>Quarter by quarter</h2>
-        <div className="row" style={{ marginTop: 14 }}>{quarters.map((q, i) => <div key={q.id} className={`tile ${i % 2 ? 'peach' : ''}`}>
+        <div className="row" style={{ marginTop: 14 }}>{quarters.map(q => <div key={q.id} className="tile">
           {q.label}<div className="big">{pct(q.return_pct ?? 0)}</div>Nifty 50: {pct(q.benchmark_pct ?? 0)}<br />New money: {short(q.new_money ?? 0)}
         </div>)}</div>
       </section>
@@ -401,7 +460,7 @@ export function Opportunities({ p }: { p: Portfolio }) {
       <section className="card">
         <h2>An example way to split new money</h2><p className="sub">A common framework, not advice for you. Keep most money in the core and treat the rest as small bets.</p>
         <div style={{ display: 'flex', height: 22, gap: 3, borderRadius: 6, overflow: 'hidden' }} role="img" aria-label="Example split: 70 percent core, 20 percent satellite, 10 percent high risk">
-          <div style={{ flex: 70, background: 'var(--accent)' }} /><div style={{ flex: 20, background: '#7FB08F' }} /><div style={{ flex: 10, background: '#F4A98B' }} />
+          <div style={{ flex: 70, background: 'var(--accent)' }} /><div style={{ flex: 20, background: '#8F7BF0' }} /><div style={{ flex: 10, background: 'var(--other)' }} />
         </div>
         <div className="row" style={{ marginTop: 14, fontSize: 13, lineHeight: 1.5 }}>
           {[['Core, about 70%', 'Index funds, flexi-cap funds, PPF, EPF'], ['Satellite, about 20%', 'REITs, gold, government bonds, specialised funds'], ['High risk, up to 10%', 'AIFs, private equity, SM REITs, digital assets']].map(([a, b]) => <div key={a} style={{ flex: '1 1 220px' }}><b>{a}</b><br />{b}</div>)}

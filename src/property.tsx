@@ -263,7 +263,7 @@ export function PropertyDetail({ p, h, reload }: Props & { h: Holding }) {
     {tab === 'value' && <>
       <div className="cols" style={{ alignItems: 'stretch' }}>
         <section className="card half"><h2>How the rate has moved</h2><Chart x={x} />
-          <form className="tools" key={ed.version} style={{ alignItems: 'flex-end', margin: 0, borderTop: '1px solid #F0EADD', paddingTop: 16 }} onSubmit={update}>
+          <form className="tools" key={ed.version} style={{ alignItems: 'flex-end', margin: 0, borderTop: '1px solid var(--line)', paddingTop: 16 }} onSubmit={update}>
             <div style={{ flex: '0 1 220px' }}><Money label={`Rate today, ₹ ${per(x.unit)}`} name="rate" required /></div><button className="btn primary" disabled={ed.busy}>Update rate</button>
             <span className="small" style={{ flex: '1 1 180px' }}>Each update is kept, so you can see the trend. Checking twice a year is enough.</span></form><Message s={ed.status} /></section>
         <section className="card side"><h2>How it adds up</h2><Lines rows={[['Purchase price', rupees(c.price)], ['Stamp duty and other costs', rupees(c.costs)], ['You paid', rupees(c.paid), undefined, true], ['Worth now', rupees(c.worth)], ['Loan left', c.loan ? rupees(-c.loan) : '₹0'], ['Counts in net worth', rupees(Math.max(0, c.net)), c.net < 0 ? 'The loan is more than the property is worth' : undefined, true]]} /></section>
@@ -312,7 +312,7 @@ function LoanTab({ id, x, reload }: { id: number; x: Property; reload: () => Pro
       </form></section>
     <section className="card side"><h2>Loan and your own money</h2><p className="sub">{says}</p>
       <div className="sharebar" role="img" aria-label={says}><div style={{ width: `${share}%` }} /></div>
-      <div className="split small" style={{ marginBottom: 8 }}><span className="key"><i style={{ background: '#F4A98B' }} />Loan {share}%</span><span className="key"><i style={{ background: 'var(--accent)' }} />Your own money {100 - share}%</span></div>
+      <div className="split small" style={{ marginBottom: 8 }}><span className="key"><i style={{ background: 'var(--other)' }} />Loan {share}%</span><span className="key"><i style={{ background: 'var(--accent)' }} />Your own money {100 - share}%</span></div>
       <Lines rows={[['Purchase price', rupees(c.price)], ...(x.hasLoan ? [['Loan taken', rupees(taken), [x.lender, x.irate && `${x.irate}% a year`].filter(Boolean).join(', ') || undefined], ['Loan repaid so far', rupees(back) + (taken ? ` (${Math.round((back / taken) * 100)}%)` : '')], ['Loan left today', rupees(x.loan), undefined, true]] : [['Loan', 'None']]) as [string, string, string?, boolean?][], ['Worth now', rupees(c.worth)], [x.hasLoan ? 'Yours after the loan' : 'All yours', rupees(c.net), undefined, true]]} /></section>
   </div>
 }
