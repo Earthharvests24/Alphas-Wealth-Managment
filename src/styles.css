@@ -32,7 +32,7 @@ nav .fill{flex:1;min-height:40px}
 .importbox h2{font-size:18px;margin-bottom:12px}
 .importbox div{font-size:13px;line-height:1.9;color:#2F4A40}
 .importbox p{font-size:12px;line-height:1.5;color:var(--muted);margin-top:10px}
-.link{border:0;background:none;padding:6px 12px;color:var(--muted);font-size:13px;text-align:left;text-decoration:underline}
+.textlink{border:0;background:none;padding:6px 12px;color:var(--muted);font-size:13px;text-align:left;text-decoration:underline}
 main{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:20px}
 header{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;justify-content:space-between;padding:8px 4px 0}
 header p{margin-top:10px;font-size:15px;color:var(--muted)}
@@ -130,3 +130,10 @@ ol{margin:8px 0 0;padding-left:20px;font-size:13px;line-height:1.6;color:#2F3F38
 .sortable th button:hover{color:var(--ink)}
 .sortable th[aria-sort$=ending] button{color:var(--ink);font-weight:600}
 .sortable td{font-variant-numeric:tabular-nums}
+.pdf{margin-top:14px}
+.pdf .note{margin-top:10px;font-size:13px;overflow-wrap:anywhere}
+.pdf .note p{margin:6px 0}
+.pdf ul{margin:6px 0;padding-left:18px;line-height:1.5}
+.unlock{display:flex;flex-wrap:wrap;gap:8px}
+.unlock input{flex:1;min-width:120px;padding:9px 12px;border:1px solid #DDD5C4;border-radius:12px;font:inherit;font-size:16px}
+.textlink{border:0;background:none;padding:0;font:inherit;text-decoration:underline;color:inherit;cursor:pointer}

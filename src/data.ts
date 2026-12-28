@@ -136,23 +136,55 @@ export const isPolicyValue = (h: Holding) => h.asset_class === 'other' && /^Insu
 export const policyValue = (p: Portfolio, id: number) => p.holdings.find(h => isPolicyValue(h) && h.account === policyAccount(id))
 export const accountLabel = (h: Holding) => (isPolicyValue(h) ? 'Insurance' : h.account)
 
-export async function savePolicy(id: number | null, row: PolicyInput, worth: { value: number; invested: number } | null) {
+export async function savePolicy(id: number | null, row: PolicyInput, worth: { value: number; invested: number } | null): Promise<number> {
   check(await supabase!.rpc('clear_sample_data'))
   const t = supabase!.from('policies')
   const saved = await (id == null ? t.insert(packPolicy(row)) : t.update(packPolicy(row)).eq('id', id)).select('id').single()
   check(saved)
-  const account = policyAccount(saved.data!.id)
+  const saved_id: number = saved.data!.id
+  const account = policyAccount(saved_id)
   const old = await supabase!.from('holdings').select('id').eq('account', account).eq('asset_class', 'other')
   check(old)
-  if (!worth && !old.data?.length) return
+  if (!worth && !old.data?.length) return saved_id
   const h = supabase!.from('holdings')
   if (!worth) check(await h.delete().eq('account', account).eq('asset_class', 'other'))
   else if (old.data?.length) check(await h.update({ name: row.name, ...worth }).eq('id', old.data[0].id))
   else check(await h.insert({ name: row.name, account, asset_class: 'other', ...worth }))
   await restateToday()
+  return saved_id
+}
+
+// Policy PDFs sit in a private bucket at <user id>/<policy id>.pdf, which storage rules limit to their owner.
+const documents = () => supabase!.storage.from('policy-documents')
+async function documentFolder() {
+  const { data } = await supabase!.auth.getSession()
+  if (!data.session) throw new Error('Sign in again to use your documents.')
+  return data.session.user.id
+}
+
+/** Ids of the policies that have a PDF. Empty before the storage setup has been run. */
+export async function listDocuments(): Promise<Set<number>> {
+  const { data } = await documents().list(await documentFolder(), { limit: 1000 })
+  return new Set((data ?? []).flatMap(f => (/^\d+\.pdf$/.test(f.name) ? [parseInt(f.name)] : [])))
+}
+export async function saveDocument(id: number, file: File) {
+  const { error } = await documents().upload(`${await documentFolder()}/${id}.pdf`, file, { upsert: true, contentType: 'application/pdf' })
+  if (error) throw new Error(/bucket|row-level/i.test(error.message) ? 'document storage is not set up yet. Run the policy documents setup in Supabase, then edit this policy and upload the PDF again.' : error.message)
+}
+export async function documentLink(id: number) {
+  const { data, error } = await documents().createSignedUrl(`${await documentFolder()}/${id}.pdf`, 300)
+  check({ error })
+  return data!.signedUrl
+}
+export async function deleteDocuments(ids: number[]) {
+  const have = await listDocuments()
+  const folder = await documentFolder()
+  const paths = ids.filter(id => have.has(id)).map(id => `${folder}/${id}.pdf`)
+  if (paths.length) check(await documents().remove(paths))
 }
 
 export async function deletePolicies(rows: Policy[]) {
+  await deleteDocuments(rows.map(r => r.id))
   check(await supabase!.from('holdings').delete().eq('asset_class', 'other').in('account', rows.map(r => policyAccount(r.id))))
   check(await supabase!.from('policies').delete().in('id', rows.map(r => r.id)))
   await restateToday()

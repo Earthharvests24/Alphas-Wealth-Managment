@@ -1,9 +1,10 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  coverText, deleteHoldings, deletePolicies, DUE_WORDS, fullDay, healthCover, lifeCover, localToday, month, parseDue, pct, policyValue, rupees, savePolicy, savePpf, short, sum,
+  coverText, deleteHoldings, deletePolicies, documentLink, DUE_WORDS, fullDay, healthCover, lifeCover, listDocuments, localToday, month, parseDue, pct, policyValue, rupees, saveDocument, savePolicy, savePpf, short, sum,
   type Holding, type Policy, type PolicyKind, type Portfolio,
 } from './data'
 import { DeleteButton } from './manage'
+import { NeedsPassword, readPolicyPdf, type Found } from './policyPdf'
 import { num } from './statements'
 
 type Props = { p: Portfolio; reload: () => Promise<void> }
@@ -39,11 +40,11 @@ function useEditor<T extends { id: number }>(reload: () => Promise<void>) {
   const [status, setStatus] = useState<Status>(null)
   const formRef = useRef<HTMLElement>(null)
 
-  async function run(work: () => Promise<void>, done: string) {
+  async function run(work: () => Promise<Status | void>, done: string) {
     setBusy(true); setStatus(null)
     try {
-      await work()
-      setStatus({ t: 'ok', msg: done }); setEditing(null); setVersion(v => v + 1)
+      const said = await work()
+      setStatus(said ?? { t: 'ok', msg: done }); setEditing(null); setVersion(v => v + 1)
       await reload()
     } catch (e) { setStatus({ t: 'error', msg: (e as Error).message }) }
     setBusy(false)
@@ -52,7 +53,8 @@ function useEditor<T extends { id: number }>(reload: () => Promise<void>) {
     setEditing(row); setStatus(null); setVersion(v => v + 1)
     if (row) formRef.current?.scrollIntoView({ behavior: 'smooth' })
   }
-  return { editing, open, version, busy, status, run, formRef }
+  const refill = () => { setStatus(null); setVersion(v => v + 1) }
+  return { editing, open, refill, version, busy, status, run, formRef }
 }
 
 const Buttons = ({ busy, editing, add, cancel }: { busy: boolean; editing: boolean; add: string; cancel: () => void }) => <div className="tabs">
@@ -129,14 +131,67 @@ export function PpfPage({ p, reload }: Props) {
 
 const KINDS = [['life', 'Life insurance, term'], ['endowment', 'Life insurance, endowment or ULIP'], ['health', 'Health insurance'], ['both', 'Both life and health'], ['other', 'Other']] as const
 
+type Pdf = { file: File; state: 'reading' | 'locked' | 'error' | 'ready'; msg?: string; found?: Found | null }
+
+function PdfBox({ pdf, replacing, busy, onRead, onClear }: { pdf: Pdf | null; replacing: boolean; busy: boolean; onRead: (f: File, password?: string) => Promise<void>; onClear: () => void }) {
+  const found = pdf?.found
+  const missing = found && [[found.kind, 'type'], [found.name, 'name'], [found.cover, 'cover'], [found.premium, 'premium'], [found.due, 'next date']].filter(x => x[0] == null).map(x => x[1])
+  return <div className="pdf">
+    <label className="drop"><input type="file" accept=".pdf,application/pdf" aria-label="Policy PDF" disabled={busy || pdf?.state === 'reading'} onChange={e => { const f = e.target.files?.[0]; if (f) void onRead(f); e.target.value = '' }} />
+      <b style={{ color: 'var(--ink)' }}>{replacing ? 'Replace the policy PDF' : 'Upload the policy PDF'}</b><br />It fills in the form below</label>
+    {pdf && <div className={`note ${pdf.state === 'error' || pdf.state === 'locked' || (pdf.state === 'ready' && !found) ? 'warn' : 'good'}`} role="status"><div>
+      <b>{pdf.file.name}</b>
+      {pdf.state === 'reading' && <p>Reading…</p>}
+      {pdf.state === 'error' && <p>{pdf.msg}</p>}
+      {pdf.state === 'locked' && <form className="unlock" onSubmit={e => { e.preventDefault(); void onRead(pdf.file, String(new FormData(e.currentTarget).get('pdfpass'))) }}>
+        <p>{pdf.msg} Insurers often use your date of birth or PAN. It is only used to read the file and is not saved.</p>
+        <input name="pdfpass" type="password" required autoComplete="off" aria-label="PDF password" /><button className="btn">Open</button></form>}
+      {pdf.state === 'ready' && !found && <p>This PDF is a scan or photo, so it cannot be read. Type the details below, and the PDF will still be kept with the policy.</p>}
+      {pdf.state === 'ready' && found && <>
+        <p>{found.sources.length ? 'Check these against the policy, then save.' : 'No policy details were recognised.'}</p>
+        <ul>{found.sources.map(s => <li key={s.field}><b>{s.field}</b> from “{s.text}”</li>)}</ul>
+        {!!missing?.length && <p>Not found, please fill in: {missing.join(', ')}.</p>}
+      </>}
+      <button type="button" className="textlink" disabled={busy} onClick={onClear}>Remove this PDF</button>
+    </div></div>}
+  </div>
+}
+
 export function InsurancePage({ p, reload }: Props) {
   const ed = useEditor<Policy>(reload)
   const e = ed.editing
-  const due = parseDue(e?.due_note ?? null)
   const [kind, setKind] = useState<PolicyKind>('life')
   const worth = e && policyValue(p, e.id)
   const values = p.policies.flatMap(x => policyValue(p, x.id) ?? [])
-  const edit = (x: Policy | null) => { setKind(x?.kind ?? 'life'); ed.open(x) }
+  const edit = (x: Policy | null) => { setKind(x?.kind ?? 'life'); setPdf(null); ed.open(x) }
+  const [pdf, setPdf] = useState<Pdf | null>(null)
+  const got = pdf?.found
+  const [docs, setDocs] = useState<Set<number>>(new Set())
+  const [docError, setDocError] = useState('')
+  useEffect(() => { let live = true; listDocuments().then(d => { if (live) setDocs(d) }, () => {}); return () => { live = false } }, [p])
+
+  const due = got?.due ?? parseDue(e?.due_note ?? null)
+
+  async function readPdf(file: File, password?: string) {
+    if (file.size > 15 * 1024 * 1024) { setPdf({ file, state: 'error', msg: 'This PDF is over 15 MB. Save a smaller copy and try again.' }); return }
+    setPdf({ file, state: 'reading' })
+    try {
+      const found = await readPolicyPdf(file, localToday(), password)
+      setPdf({ file, state: 'ready', found })
+      if (found) { if (found.kind) setKind(found.kind); ed.refill() }
+    } catch (err) {
+      setPdf(err instanceof NeedsPassword ? { file, state: 'locked', msg: err.message } : { file, state: 'error', msg: (err as Error).message })
+    }
+  }
+
+  async function view(id: number) {
+    setDocError('')
+    const tab = window.open('', '_blank') // opened before waiting, so the browser does not block it
+    try {
+      const link = await documentLink(id)
+      if (tab) { tab.opener = null; tab.location.href = link } else window.location.href = link
+    } catch (err) { tab?.close(); setDocError(`Could not open the PDF: ${(err as Error).message}`) }
+  }
   const saves = kind === 'endowment' || kind === 'both' // policies that can build up a value of their own
 
   function submit(ev: FormEvent<HTMLFormElement>) {
@@ -146,11 +201,16 @@ export function InsurancePage({ p, reload }: Props) {
       const value = saves ? amount('worth', 'Current value') : null
       const paid = saves ? amount('paid', 'Premiums paid so far') : null
       if (paid != null && value == null) throw new Error('Enter the current value as well, so the gain can be worked out.')
-      await savePolicy(e?.id ?? null, {
+      const id = await savePolicy(e?.id ?? null, {
         name: str('name'), kind, cover: amount('cover', 'Cover')!, health_cover: kind === 'both' ? amount('health', 'Health cover')! : 0, annual_premium: amount('premium', 'Premium')!,
         due_note: str('date') ? `${str('word')} ${fullDay(str('date'))}` : null,
       }, value == null ? null : { value, invested: paid ?? value })
-      setKind('life')
+      const file = pdf && (pdf.state === 'ready' || pdf.state === 'locked') ? pdf.file : null
+      setKind('life'); setPdf(null)
+      if (file) {
+        // The policy is already saved, so a failed upload must not invite saving it a second time.
+        try { await saveDocument(id, file) } catch (err) { return { t: 'error', msg: `${str('name')} is saved, but its PDF is not: ${(err as Error).message}` } }
+      }
     }, e ? `Updated ${str('name')}.` : `Added ${str('name')}. It now shows in your overview.`)
   }
 
@@ -164,6 +224,7 @@ export function InsurancePage({ p, reload }: Props) {
       </div>
       <section className="card">
         <h2>Your policies</h2>
+        {docError && <p className="error" role="alert">{docError}</p>}
         {!p.policies.length && <p className="empty">Nothing added yet. Use the form to add your first policy.</p>}
         {p.policies.map(x => {
           const d = parseDue(x.due_note)
@@ -172,7 +233,7 @@ export function InsurancePage({ p, reload }: Props) {
               <div><div className="name">{x.name} · {coverText(x)} cover</div>
                 <div className="small">{[KINDS.find(k => k[0] === x.kind)?.[1], `${rupees(x.annual_premium)} a year`, policyValue(p, x.id) && `worth ${rupees(policyValue(p, x.id)!.value)} today`, x.due_note].filter(Boolean).join(' · ')}</div>
                 {d && d.date < localToday() && <div className="small down">This date has passed. Edit the policy to set the next one.</div>}</div>
-              {x.is_sample ? <span className="pill">Sample</span> : <span className="tabs"><button className="btn" disabled={ed.busy} aria-label={`Edit: ${x.name}`} onClick={() => edit(x)}>Edit</button>
+              {x.is_sample ? <span className="pill">Sample</span> : <span className="tabs">{docs.has(x.id) && <button className="btn" aria-label={`View PDF: ${x.name}`} onClick={() => void view(x.id)}>PDF</button>}<button className="btn" disabled={ed.busy} aria-label={`Edit: ${x.name}`} onClick={() => edit(x)}>Edit</button>
                 <DeleteButton label="Delete" what={x.name} busy={ed.busy} onDelete={() => void ed.run(() => deletePolicies([x]), `Deleted ${x.name}.`)} /></span>}
             </div>
           </div>
@@ -181,15 +242,16 @@ export function InsurancePage({ p, reload }: Props) {
     </div>
     <aside><section className="card" ref={ed.formRef}>
       <h2>{e ? 'Update policy' : 'Add a policy'}</h2>
+      <PdfBox pdf={pdf} replacing={!!e && docs.has(e.id)} busy={ed.busy} onRead={readPdf} onClear={() => setPdf(null)} />
       <form className="form" key={ed.version} onSubmit={submit}>
         <Field label="Type"><select name="kind" value={kind} onChange={x => setKind(x.target.value as PolicyKind)}>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
-        <Field label="Policy name" hint="Leave out the policy number. It is not needed."><input name="name" required placeholder="LIC Jeevan Anand, self" defaultValue={e?.name} /></Field>
-        <Money label={kind === 'both' ? 'Life cover' : kind === 'health' ? 'Health cover' : 'Cover (sum assured)'} name="cover" required initial={e?.cover} hint={kind === 'health' ? 'The most it pays for treatment in a year' : 'The amount paid out on death'} />
-        {kind === 'both' && <Money label="Health cover" name="health" required initial={e?.health_cover || null} hint="The most it pays for treatment in a year" />}
-        <Money label="Premium for the full year" name="premium" required initial={e?.annual_premium} hint="If you pay monthly, multiply by 12. Enter 0 if fully paid." />
+        <Field label="Policy name" hint="Leave out the policy number. It is not needed."><input name="name" required placeholder="LIC Jeevan Anand, self" defaultValue={got?.name ?? e?.name} /></Field>
+        <Money label={kind === 'both' ? 'Life cover' : kind === 'health' ? 'Health cover' : 'Cover (sum assured)'} name="cover" required initial={got?.cover ?? e?.cover} hint={kind === 'health' ? 'The most it pays for treatment in a year' : 'The amount paid out on death'} />
+        {kind === 'both' && <Money label="Health cover" name="health" required initial={got?.health ?? (e?.health_cover || null)} hint="The most it pays for treatment in a year" />}
+        <Money label="Premium for the full year" name="premium" required initial={got?.premium ?? e?.annual_premium} hint="If you pay monthly, multiply by 12. Enter 0 if fully paid." />
         {saves && <>
-          <Money label="Current value (optional)" name="worth" initial={worth?.value} hint="Surrender value or ULIP fund value today. Counts in your net worth." />
-          <Money label="Premiums paid so far (optional)" name="paid" initial={worth && worth.invested !== worth.value ? worth.invested : null} hint="Used to work out your gain. Leave empty if unsure." />
+          <Money label="Current value (optional)" name="worth" initial={got?.worth ?? worth?.value} hint="Surrender value or ULIP fund value today. Counts in your net worth." />
+          <Money label="Premiums paid so far (optional)" name="paid" initial={got?.paid ?? (worth && worth.invested !== worth.value ? worth.invested : null)} hint="Used to work out your gain. Leave empty if unsure." />
         </>}
         <Field label="Next date is when it"><select name="word" defaultValue={due?.word ?? 'Renews'}>{DUE_WORDS.map(w => <option key={w} value={w}>{w === 'Premium due' ? 'Has a premium due' : w}</option>)}</select></Field>
         <Field label="Next date (optional)" hint="Shows under Coming up on the overview"><input name="date" type="date" defaultValue={due?.date ?? ''} /></Field>
