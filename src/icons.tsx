@@ -19,6 +19,7 @@ export const NAV: [string, string, ReactNode][] = [
 export const Icon = ({ name, size = 18 }: { name: string; size?: number }) =>
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{NAV.find(n => n[0] === name)?.[2]}</svg>
 
-/** The name, with a rising line that draws itself once when the page opens. */
-export const Brand = () => <div className="brand">Alphas
-  <svg width="46" height="22" viewBox="0 0 46 22" fill="none" aria-hidden="true"><path d="M2 19L11 13L18 16L28 8L33 10L42 3" pathLength="1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /><circle cx="42" cy="3" r="2.6" fill="currentColor" /></svg></div>
+/** The name, with a line that keeps climbing. Its pattern repeats every 40 across and 14 up, so the loop has no seam. */
+export const Brand = () => <div className="brand">ALPHAS
+  <svg width="56" height="28" viewBox="0 0 56 28" fill="none" aria-hidden="true"><clipPath id="climb"><rect y="-6" width="50" height="40" /></clipPath>
+    <g clipPath="url(#climb)"><path d="M-30,34L-21,27L-14,30L-4,22L1,25L10,20L19,13L26,16L36,8L41,11L50,6L59,-1L66,2L76,-6L81,-3L90,-8L99,-15L106,-12L116,-20L121,-17" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></g><circle cx="50" cy="6" r="2.6" fill="currentColor" /></svg></div>
