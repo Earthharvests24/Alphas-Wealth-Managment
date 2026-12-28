@@ -25,7 +25,71 @@ const Bar = ({ share }: { share: number }) => <div className="bar"><div style={{
 
 const RANGES = [['1W', 7], ['1M', 30], ['3M', 91], ['1Y', 365], ['ALL', Infinity]] as const
 
-function NetWorth({ p, choice, only }: { p: Portfolio; choice?: ReactNode; only: boolean }) {
+const YEARS = 10
+/** A round step that fits the tallest value in four gridlines. */
+const roundStep = (most: number) => { const raw = most / 4, unit = 10 ** Math.floor(Math.log10(raw)); return [1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10].find(n => n * unit >= raw)! * unit }
+
+/** What today's total would become at a steady rate, split into what is there now, what is added and growth. */
+function Ahead({ total }: { total: number }) {
+  const [rate, setRate] = useState(8), [monthly, setMonthly] = useState(0), [at, setAt] = useState(YEARS)
+  const month = (1 + rate / 100) ** (1 / 12) - 1, thisYear = new Date().getFullYear()
+  const pts = Array.from({ length: YEARS + 1 }, (_, n) => {
+    const grown = (1 + rate / 100) ** n, added = monthly * 12 * n
+    return { year: thisYear + n, added, value: total * grown + monthly * ((grown - 1) / month) }
+  })
+  const step = roundStep(pts[YEARS].value), top = step * 4, y = (v: number) => 100 - (v / top) * 100, x = (n: number) => (n / YEARS) * 100
+  const band = (upper: (n: number) => number, lower: (n: number) => number) => {
+    const all = pts.map((_, n) => n)
+    return `M${all.map(n => `${x(n)},${y(upper(n))}`).join('L')}L${[...all].reverse().map(n => `${x(n)},${y(lower(n))}`).join('L')}Z`
+  }
+  const kept = () => total, put = (n: number) => total + pts[n].added, all = (n: number) => pts[n].value
+  const now = pts[at], growth = now.value - total - now.added
+  const point = (e: PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect()
+    setAt(Math.min(YEARS, Math.max(0, Math.round(((e.clientX - box.left) / box.width) * YEARS))))
+  }
+  const key = (e: KeyboardEvent) => {
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: YEARS }[e.key]
+    if (to == null) return
+    e.preventDefault(); setAt(Math.min(YEARS, Math.max(0, to)))
+  }
+  const pick = (label: string, options: [string, number][], on: number, set: (n: number) => void) => <div className="choose" role="group" aria-label={label}><span>{label}</span>
+    <div className="ranges">{options.map(([l, v]) => <button key={l} aria-pressed={v === on} onClick={() => set(v)}>{l}</button>)}</div></div>
+  const parts: [string, number, string][] = [['You have today', total, 'var(--past)'], ...(monthly ? [['You add', now.added, 'var(--extra)'] as [string, number, string]] : []), ['Growth', growth, 'var(--accent)']]
+
+  return <>
+    <div className="row" style={{ marginTop: 16, gap: '12px 28px' }}>
+      {pick('If it grows each year by', [['6%', 6], ['8%', 8], ['10%', 10], ['12%', 12]], rate, setRate)}
+      {pick('And you add each month', [['Nothing', 0], ['₹25,000', 25000], ['₹50,000', 50000], ['₹1 L', 100000]], monthly, setMonthly)}
+    </div>
+    <div className="ahead" aria-live="polite">
+      <div><span className="small">{at ? `In ${at} ${at === 1 ? 'year' : 'years'}, ${now.year}` : 'Today'}</span><div className="big">{short(now.value)}</div></div>
+      {parts.map(([l, v, c]) => <div key={l}><span className="key small"><i style={{ background: c }} />{l}</span><b>{short(v)}</b></div>)}
+    </div>
+    <div className="chart">
+      <div className="yaxis">{[4, 3, 2, 1, 0].map(n => <span key={n}>{n ? short(step * n) : '₹0'}</span>)}</div>
+      <div className="plot" role="slider" tabIndex={0} aria-label="Years from now" aria-valuemin={0} aria-valuemax={YEARS} aria-valuenow={at} aria-valuetext={`${now.year}, about ${short(now.value)}`} onPointerMove={point} onPointerDown={point} onKeyDown={key}>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
+          <path d={band(kept, () => 0)} fill="var(--past)" fillOpacity=".45" />
+          {monthly > 0 && <path d={band(put, kept)} fill="var(--extra)" fillOpacity=".6" />}
+          <path d={band(all, put)} fill="var(--accent)" fillOpacity=".4" />
+          {[0, 25, 50, 75, 100].map(n => <path key={n} d={`M0,${n}H100`} stroke="var(--line)" vectorEffect="non-scaling-stroke" />)}
+          <path d={`M${pts.map((v, n) => `${x(n)},${y(v.value)}`).join('L')}`} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        </svg>
+        <div className="cross" style={{ left: `${x(at)}%` }} />
+        <div className="dot" style={{ left: `${x(at)}%`, top: `${y(now.value)}%` }} />
+        <div className="tip" style={{ left: `${x(at)}%`, top: `${y(now.value)}%`, transform: `translate(-${x(at)}%, -50px)` }}><b>{short(now.value)}</b> {at ? now.year : 'today'}</div>
+      </div>
+    </div>
+    <div className="xaxis">{pts.filter((_, n) => n % 2 === 0).map(v => <span key={v.year}>{v.year}</span>)}</div>
+    <p className="small" style={{ marginTop: 14 }}>{at > 0 && `If prices rise 6% a year, that would buy what ${short(now.value / 1.06 ** at)} buys today. `}This is a calculation from your total today, not a forecast. Real returns go up and down.</p>
+  </>
+}
+
+function NetWorth({ p, total, choice, only }: { p: Portfolio; total: number; choice?: ReactNode; only: boolean }) {
+  // The past is worth opening with once it covers about a month.
+  const covers = p.points.length > 1 ? Date.parse(p.points.at(-1)!.on_date) - Date.parse(p.points[0].on_date) : 0
+  const [ahead, setAhead] = useState(covers < 28 * 864e5)
   const [range, setRange] = useState<string>('1M')
   const days = RANGES.find(r => r[0] === range)![1]
   const last = Date.parse(asOf(p))
@@ -60,13 +124,14 @@ function NetWorth({ p, choice, only }: { p: Portfolio; choice?: ReactNode; only:
   return (
     <section className="card worth wide" style={{ gap: 0 }}>
       <div className="split">
-        <h2>Your net worth over time</h2>
-        <div className="ranges" role="group" aria-label="Period">{RANGES.map(([r]) => <button key={r} aria-pressed={r === range} onClick={() => { setRange(r); setPicked(null) }}>{r}</button>)}</div>
+        <h2>{ahead && total > 0 ? 'Where your wealth could go' : 'Your net worth over time'}</h2>
+        {total > 0 && <div className="ranges" role="group" aria-label="Chart">{([['So far', false], [`Next ${YEARS} years`, true]] as const).map(([l, v]) => <button key={l} aria-pressed={ahead === v} onClick={() => setAhead(v)}>{l}</button>)}</div>}
       </div>
       {choice}
-      {only ? <p className="sub" style={{ margin: '12px 0 0' }}>Only money you could use fairly quickly. Property is left out, so the chart is hidden.</p>
+      {!(ahead && total > 0) && !only && p.points.length > 1 && <div className="ranges" role="group" aria-label="Period" style={{ marginTop: 14 }}>{RANGES.map(([r]) => <button key={r} aria-pressed={r === range} onClick={() => { setRange(r); setPicked(null) }}>{r}</button>)}</div>}
+      {ahead && total > 0 ? <Ahead total={total} /> : only ? <p className="sub" style={{ margin: '12px 0 0' }}>Only money you could use fairly quickly. Property is left out, so the chart is hidden.</p>
         : change == null
-        ? <p className="empty">Import statements again later to see how this changes over time.</p>
+        ? <p className="empty">Only one day is recorded in this period, so there is no line to draw yet. Each day you import a statement or update a balance adds a point.</p>
         : <>
             <div className="change">
               <span className={`pill ${change < 0 ? 'bad' : 'good'}`}>{pct((change / pts[0].value) * 100)}</span>
@@ -166,13 +231,13 @@ export function Overview({ p }: { p: Portfolio }) {
       </section>
 
       <div className="cols" style={{ alignItems: 'stretch' }}>
-        <NetWorth p={p} only={without} choice={owned.length > 0 && <div className="tabs" role="group" aria-label="Net worth view" style={{ marginTop: 12 }}>
+        <NetWorth p={p} total={total} only={without} choice={owned.length > 0 && <div className="tabs" role="group" aria-label="Net worth view" style={{ marginTop: 12 }}>
           {[false, true].map(w => <button key={String(w)} className={`btn ${without === w ? 'primary' : ''}`} aria-pressed={without === w} onClick={() => setWithout(w)}>{w ? 'Without property' : 'With property'}</button>)}</div>} />
-        <section className="card" style={{ flex: '1 1 300px', minWidth: 0 }}>
+        <section className="card allocation">
           <h2 style={{ marginBottom: 16 }}>Asset allocation</h2>
-          <div className="row" style={{ gap: 20, alignItems: 'center', justifyContent: 'center' }}>
+          <div className="alloc">
             <div className="donut">
-              <svg viewBox="0 0 160 160" width="170" height="170" role="img" aria-label={'Allocation: ' + classes.map(c => `${c.label} ${c.share.toFixed(0)} percent`).join(', ')}>
+              <svg viewBox="0 0 160 160" width="100%" height="100%" role="img" aria-label={'Allocation: ' + classes.map(c => `${c.label} ${c.share.toFixed(0)} percent`).join(', ')}>
                 {classes.map(c => {
                   const dash = Math.max(0.3, c.share - (classes.length > 1 ? 0.6 : 0))
                   const el = <circle key={c.label} cx="80" cy="80" r="60" fill="none" stroke={c.color} strokeWidth="22" pathLength="100" strokeDasharray={`${dash} ${100 - dash}`} strokeDashoffset={-offset} />
@@ -182,8 +247,8 @@ export function Overview({ p }: { p: Portfolio }) {
               </svg>
               <div><span style={{ fontFamily: 'var(--head)', fontWeight: 600, fontSize: 20 }}>{short(total)}</span><span className="small">Net worth</span></div>
             </div>
-            <div style={{ flex: '1 1 220px', display: 'grid', gap: 10 }}>
-              {classes.map(c => <div className="key" key={c.label}><i style={{ background: c.color }} /><span>{c.label}</span><span className="small" style={{ flex: 'none' }}>{short(c.value)}</span><b className="r" style={{ width: 40 }}>{c.share.toFixed(0)}%</b></div>)}
+            <div className="shares">
+              {classes.map(c => <div key={c.label}><div className="key"><i style={{ background: c.color }} /><span>{c.label}</span><span className="small" style={{ flex: 'none' }}>{short(c.value)}</span><b className="r" style={{ width: 40 }}>{c.share.toFixed(0)}%</b></div><div className="bar"><div style={{ width: `${c.share}%`, background: c.color }} /></div></div>)}
             </div>
           </div>
         </section>
