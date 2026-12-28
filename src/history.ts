@@ -15,6 +15,31 @@ export type History = {
 
 const key = (name: string) => name.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\b(limited|ltd|the|fund|direct|plan|growth|option)\b/g, ' ').replace(/\s+/g, ' ').trim()
 
+/**
+ * A statement lists a fund once for each folio. This joins those rows into one, as brokers do on screen. Direct and
+ * regular plans, or growth and dividend options, have different names and stay apart. Nothing changes in the database.
+ */
+export function joinFolios(p: Portfolio): Portfolio {
+  const groups = new Map<string, Holding[]>()
+  for (const h of p.holdings) {
+    const k = h.asset_class === 'mutual_fund' ? [h.account, h.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()].join('|') : `#${h.id}`
+    groups.set(k, [...groups.get(k) ?? [], h])
+  }
+  return { ...p, holdings: [...groups.values()].map(rows => (rows.length === 1 ? rows[0] : joined(rows))) }
+}
+function joined(all: Holding[]): Holding {
+  const rows = [...all].sort((a, b) => b.value - a.value)
+  const add = (pick: (h: Holding) => number | null | undefined) => rows.reduce((s, h) => s + (pick(h) ?? 0), 0)
+  /** Adds up only when every folio has the figure, so a part is never shown as the whole. */
+  const whole = (pick: (h: Holding) => number | null | undefined) => (rows.every(h => pick(h) != null) ? add(pick) : null)
+  const same = <T,>(pick: (h: Holding) => T) => (rows.every(h => pick(h) === pick(rows[0])) ? pick(rows[0]) : null)
+  const value = add(h => h.value), before = whole(h => (h.day_change == null ? null : h.value / (1 + h.day_change / 100)))
+  return {
+    ...rows[0], folios: rows, value, invested: add(h => h.invested), units: whole(h => h.units), short_term_gain: whole(h => h.short_term_gain), booked: whole(h => h.booked),
+    day_change: before ? (value / before - 1) * 100 : null, one_year_return: same(h => h.one_year_return), isin: rows.find(h => h.isin)?.isin ?? null, code: rows.find(h => h.code)?.code ?? null,
+  }
+}
+
 /** Matches on ISIN, then the broker's code, then the name without words such as "Limited". */
 export function tradesOf(p: Portfolio, h: Holding): Trade[] {
   const same = p.trades.filter(t => t.account === h.account && t.asset_class === h.asset_class)

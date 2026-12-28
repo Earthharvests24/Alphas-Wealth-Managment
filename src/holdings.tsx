@@ -74,7 +74,7 @@ export function HoldingsPage({ p, cls }: { p: Portfolio; cls: Cls }) {
         <thead><tr>{columns.map(([k, label]) => <th key={k} scope="col" aria-sort={sort.key === k ? (sort.down ? 'descending' : 'ascending') : 'none'}>
           <button onClick={() => setSort({ key: k, down: sort.key === k ? !sort.down : k !== 'name' })}>{label}{sort.key === k ? (sort.down ? ' ↓' : ' ↑') : ''}</button></th>)}</tr></thead>
         <tbody>{rows.map(r => <tr key={r.id}>
-          <th scope="row"><a href={`#/${ROUTE[cls]}/${r.id}`}>{r.name}</a><span className="small">{[r.code, r.account].filter(Boolean).join(' · ')}</span></th>
+          <th scope="row"><a href={`#/${ROUTE[cls]}/${r.id}`}>{r.name}</a><span className="small">{[r.code, r.account, r.folios && `${r.folios.length} folios`].filter(Boolean).join(' · ')}</span></th>
           <td>{count(r.units)}</td><td>{count(r.overYear)}</td><td>{paise(r.avg)}</td>
           <td>{paise(r.price)}{r.day_change != null && <div className={`small ${tone(r.day_change)}`}>{pct(r.day_change, 2)}</div>}</td>
           <td>{rupees(r.invested)}</td><td className="name">{rupees(r.value)}</td>
@@ -84,7 +84,7 @@ export function HoldingsPage({ p, cls }: { p: Portfolio; cls: Cls }) {
         <tfoot><tr><th scope="row">Total, {rows.length} shown</th><td /><td /><td /><td /><td>{rupees(F.invested)}</td><td>{rupees(F.value)}</td><td>{gainText(F.today)}</td><td>{signed(F.gain)}</td><td>{pct(F.ret)}</td><td>{gainText(F.real)}</td></tr></tfoot>
       </table></div>
       {!rows.length && <p className="empty">Nothing matches.</p>}
-      <p className="small" style={{ marginTop: 12 }}>Tap a name to see every purchase and sale. Tap a heading to sort. Prices are from your last upload, not live.{mine.some(r => r.overYear == null) && ' Held over 1 yr needs purchase dates from your transaction report.'}</p>
+      <p className="small" style={{ marginTop: 12 }}>Tap a name to see every purchase and sale. Tap a heading to sort. Prices are from your last upload, not live.{mine.some(r => r.folios) && ' A fund held in several folios is added up into one row. Tap it to see each folio.'}{mine.some(r => r.overYear == null) && ' Held over 1 yr needs purchase dates from your transaction report.'}</p>
     </section>
   </div>
 }
@@ -157,6 +157,11 @@ export function HoldingDetail({ p, h }: { p: Portfolio; h: Holding }) {
       <div className="scroll"><table className="ledger"><thead><tr>{['Sold on', 'Bought on', stock ? 'Quantity' : 'Units', 'Bought at', 'Sold at', 'Profit or loss', 'Type'].map(c => <th key={c} scope="col">{c}</th>)}</tr></thead>
         <tbody>{[...x.sold].reverse().map((s, i) => <tr key={i}><th scope="row">{fullDay(s.on)}</th><td>{s.bought ? fullDay(s.bought) : '—'}</td><td>{count(s.units)}</td><td>{paise(s.boughtAt)}</td><td>{paise(s.soldAt)}</td><td className={`name ${tone(s.gain)}`}>{signed(s.gain)}</td><td>{s.long ? 'Long term' : 'Short term'}</td></tr>)}</tbody></table></div>
       {h.booked != null && x.trades.length > 0 && Math.abs(h.booked - sum(x.sold, s => s.gain)) > 1 && <p className="small" style={{ marginTop: 12 }}>Your broker's booked profit of {signed(h.booked)} can differ from this list, because it includes charges and any sales not uploaded here.</p>}</section>}
+    {h.folios && <section className="card"><h2>Your {h.folios.length} folios</h2>
+      <p className="sub">{r.account} lists this fund once for each folio. The figures above add them up.</p>
+      <div className="scroll"><table className="ledger"><thead><tr>{['Folio', 'Units', 'Average cost', 'Invested', 'Worth now', 'Gain or loss', 'Return'].map(c => <th key={c} scope="col">{c}</th>)}</tr></thead>
+        <tbody>{h.folios.map((f, i) => { const gain = f.value - f.invested; return <tr key={f.id}><th scope="row">Folio {i + 1}</th><td>{count(f.units)}</td><td>{paise(f.units ? f.invested / f.units : null)}</td><td>{rupees(f.invested)}</td><td className="name">{rupees(f.value)}</td><td className={tone(gain)}>{signed(gain)}</td><td className={`name ${tone(gain)}`}>{f.invested ? pct((gain / f.invested) * 100) : '—'}</td></tr> })}</tbody>
+        <tfoot><tr><th scope="row">Total</th><td>{count(h.units)}</td><td>{paise(r.avg)}</td><td>{rupees(h.invested)}</td><td>{rupees(h.value)}</td><td>{signed(r.gain)}</td><td>{r.ret == null ? '—' : pct(r.ret)}</td></tr></tfoot></table></div></section>}
     {!x.trades.length && <section className="card stack"><h2>No purchase dates yet</h2>
       <p style={{ maxWidth: '62ch' }}>Your holdings statement gives the average cost, but not when you bought. Upload your {h.account} transaction report, and every purchase and sale will be listed here.</p>
       <div><a className="btn primary" href="#/import">Upload transaction report</a></div></section>}

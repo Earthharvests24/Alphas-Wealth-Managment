@@ -14,6 +14,8 @@ export type Holding = {
   matures_on: string | null; is_sample: boolean
   /** From the broker's file. Missing until the trades setup has been run and the statement uploaded again. */
   code?: string | null; isin?: string | null; day_change?: number | null; booked?: number | null
+  /** The separate statement rows behind this one, when a fund is held in more than one folio. */
+  folios?: Holding[]
 }
 export type Trade = { id: number; account: string; asset_class: AssetClass; name: string; code: string | null; isin: string | null; traded_on: string; side: 'buy' | 'sell'; units: number; price: number }
 export type Sale = { id: number; asset: string; asset_class: AssetClass; account: string; bought_on: string | null; sold_on: string; gain: number; term: 'short' | 'long'; is_sample: boolean }

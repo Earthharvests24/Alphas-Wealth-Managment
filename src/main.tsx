@@ -1,10 +1,11 @@
-import { StrictMode, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { StrictMode, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Session } from '@supabase/supabase-js'
 import { asOf, day, fullDay, fyLabel, fyOf, growDeposits, loadPortfolio, supabase, type Portfolio } from './data'
 import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pages'
 import { InsurancePage, PpfPage } from './accounts'
 import { BankPage, DepositsPage } from './bank'
+import { joinFolios } from './history'
 import { HoldingDetail, HoldingsPage } from './holdings'
 import { PropertyDetail, propertyLine, PropertyPage } from './property'
 import { propertyOf } from './propertyData'
@@ -47,7 +48,8 @@ const readRoute = () => location.hash.replace(/^#\/?/, '') || 'overview'
 
 function Shell() {
   const [route, setRoute] = useState(readRoute)
-  const [portfolio, setPortfolio] = useState<Portfolio | null>(null)
+  const [stored, setPortfolio] = useState<Portfolio | null>(null)
+  const portfolio = useMemo(() => stored && joinFolios(stored), [stored])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -76,7 +78,7 @@ function Shell() {
     else scrollTo(0, 0)
   }, [pageId, section, ready])
 
-  if (!portfolio) {
+  if (!stored || !portfolio) {
     return <div className="center">{error
       ? <div className="card login"><h2>Could not load your data</h2><p className="error">{error}</p><button className="btn" onClick={() => void reload()}>Try again</button></div>
       : <p>Loading your portfolio…</p>}</div>
@@ -85,7 +87,7 @@ function Shell() {
   const page = PAGES[pageId]
   const cls = pageId === 'equity' ? 'stock' : pageId === 'mutual-funds' ? 'mutual_fund' : null
   const home = pageId === 'property' && section ? portfolio.holdings.find(h => String(h.id) === section && propertyOf(h)) : undefined
-  const item = cls && section ? portfolio.holdings.find(h => String(h.id) === section && h.asset_class === cls) : undefined
+  const item = cls && section ? portfolio.holdings.find(h => h.asset_class === cls && (h.folios ?? [h]).some(f => String(f.id) === section)) : undefined
   const empty = !portfolio.holdings.length && !portfolio.sales.length && !portfolio.policies.length
   const sample = [...portfolio.holdings, ...portfolio.sales, ...portfolio.policies].some(r => r.is_sample)
   const latest = new Map<string, string>()
@@ -135,7 +137,7 @@ function Shell() {
                 <button className="btn" disabled={busy} onClick={() => void run('load_sample_data')}>Load sample portfolio</button>
               </div>
             </section>
-          : home ? <PropertyDetail key={home.id} p={portfolio} h={home} reload={reload} /> : item ? <HoldingDetail key={item.id} p={portfolio} h={item} /> : page.view(portfolio, reload)}
+          : home ? <PropertyDetail key={home.id} p={portfolio} h={home} reload={reload} /> : item ? <HoldingDetail key={item.id} p={portfolio} h={item} /> : page.view(pageId === 'manage' ? stored : portfolio, reload)}
       </main>
     </div>
   )
