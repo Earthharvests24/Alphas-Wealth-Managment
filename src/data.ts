@@ -21,7 +21,9 @@ export type Point = { on_date: string; value: number }
 export type Period = { id: number; kind: 'month' | 'quarter' | 'year'; starts_on: string; label: string; new_money: number | null; invested: number | null; end_value: number | null; return_pct: number | null; benchmark_pct: number | null }
 export type PolicyKind = 'life' | 'endowment' | 'health' | 'both' | 'other'
 /** cover is the life, health or other amount. A combined policy ('both') keeps life in cover and health in health_cover. */
-export type Policy = { id: number; name: string; kind: PolicyKind; cover: number; health_cover: number; annual_premium: number; due_note: string | null; is_sample: boolean }
+/** One payment that covers several years, starting with the year `from`. */
+export type Advance = { total: number; years: number; from: number }
+export type Policy = { advance: Advance | null; id: number; name: string; kind: PolicyKind; cover: number; health_cover: number; annual_premium: number; due_note: string | null; is_sample: boolean }
 export type Goal = { id: number; name: string; on_track: boolean; note: string | null }
 export type Reminder = { id: number; due_on: string; body: string }
 export type Stats = { xirr: number | null; benchmark_xirr: number | null }
@@ -122,20 +124,32 @@ export async function savePpf(id: number | null, row: PpfInput) {
   await restateToday()
 }
 
-export type PolicyInput = Pick<Policy, 'name' | 'kind' | 'cover' | 'health_cover' | 'annual_premium' | 'due_note'>
+export type PolicyInput = Pick<Policy, 'name' | 'kind' | 'cover' | 'health_cover' | 'annual_premium' | 'advance' | 'due_note'>
 
 /**
- * The policies table has one cover amount and no combined type. A combined policy is stored as a life policy
- * whose note opens with its health cover, "Health cover 500000; Renews Mar 12, 2027", and is unpacked on load.
+ * The policies table has one cover amount, no combined type and no multi-year payments. Both are kept at the
+ * start of the note and unpacked on load: "Health cover 500000; Paid 50135 for 2026-2028; Renews Jan 10, 2029".
+ * A combined policy is stored as a life policy. annual_premium always holds one year's share.
  */
 const COMBINED = /^Health cover (\d+(?:\.\d+)?)(?:; )?/
+const ADVANCE = /^Paid (\d+(?:\.\d+)?) for (\d{4})-(\d{4})(?:; )?/
 function readPolicy(row: Policy): Policy {
   const m = row.kind === 'life' ? row.due_note?.match(COMBINED) : null
-  return m ? { ...row, kind: 'both', health_cover: Number(m[1]), due_note: row.due_note!.slice(m[0].length) || null } : { ...row, health_cover: 0 }
+  const note = m ? row.due_note!.slice(m[0].length) : row.due_note
+  const a = note?.match(ADVANCE)
+  return {
+    ...row, ...(m ? { kind: 'both' as const, health_cover: Number(m[1]) } : { health_cover: 0 }),
+    advance: a ? { total: Number(a[1]), from: Number(a[2]), years: Number(a[3]) - Number(a[2]) + 1 } : null,
+    due_note: (a ? note!.slice(a[0].length) : note) || null,
+  }
 }
-function packPolicy({ health_cover, ...row }: PolicyInput): Omit<PolicyInput, 'health_cover'> {
-  return row.kind === 'both' ? { ...row, kind: 'life', due_note: [`Health cover ${health_cover}`, row.due_note].filter(Boolean).join('; ') } : row
+function packPolicy({ health_cover, advance, ...row }: PolicyInput): Omit<PolicyInput, 'health_cover' | 'advance'> {
+  const both = row.kind === 'both'
+  const note = [both && `Health cover ${health_cover}`, advance && `Paid ${advance.total} for ${advance.from}-${advance.from + advance.years - 1}`, row.due_note].filter(Boolean).join('; ')
+  return { ...row, kind: both ? 'life' : row.kind, due_note: note || null }
 }
+export const advanceYears = (a: Advance) => Array.from({ length: a.years }, (_, i) => a.from + i)
+export const advanceText = (a: Advance) => `${rupees(a.total)} paid for ${a.from}–${a.from + a.years - 1}`
 export const lifeCover = (x: Policy) => (['life', 'endowment', 'both'].includes(x.kind) ? x.cover : 0)
 export const healthCover = (x: Policy) => (x.kind === 'health' ? x.cover : x.health_cover)
 export const coverText = (x: Policy) => (x.kind === 'both' ? `${short(x.cover)} life + ${short(x.health_cover)} health` : short(x.cover))
@@ -214,6 +228,8 @@ export const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((t, r) =>
 /** Financial year (April to March) as its starting calendar year. */
 export const fyOf = (iso: string) => { const [y, m] = iso.split('-').map(Number); return m >= 4 ? y : y - 1 }
 
+/** Adds the year once a date is far enough away to be mistaken for the coming one. */
+export const dueDay = (iso: string) => (Date.parse(iso) - Date.now() > 300 * 864e5 ? fullDay(iso) : day(iso))
 export const localToday = () => new Date().toLocaleDateString('en-CA')
 
 export const DUE_WORDS = ['Renews', 'Premium due', 'Matures'] as const
@@ -229,7 +245,7 @@ export function comingUp(p: Portfolio) {
   const policies = p.policies.filter(x => !x.is_sample).flatMap(x => {
     const due = parseDue(x.due_note)
     if (!due || due.date < today) return []
-    return [{ key: `p${x.id}`, due_on: due.date, body: due.word === 'Matures' ? `${x.name} matures` : `${x.name} premium, ${rupees(x.annual_premium)}` }]
+    return [{ key: `p${x.id}`, due_on: due.date, body: due.word === 'Matures' ? `${x.name} matures` : `${x.name} premium, ${x.advance ? `last paid ${rupees(x.advance.total)} for ${x.advance.years} years` : rupees(x.annual_premium)}` }]
   })
   return [...p.reminders.map(r => ({ key: `r${r.id}`, due_on: r.due_on, body: r.body })), ...policies].sort((a, b) => a.due_on.localeCompare(b.due_on)).slice(0, 8)
 }

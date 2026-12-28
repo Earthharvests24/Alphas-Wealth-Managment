@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  coverText, deleteHoldings, deletePolicies, documentLink, DUE_WORDS, fullDay, healthCover, lifeCover, listDocuments, localToday, month, parseDue, pct, policyValue, rupees, saveDocument, savePolicy, savePpf, short, sum,
+  advanceText, advanceYears, coverText, deleteHoldings, deletePolicies, documentLink, DUE_WORDS, fullDay, healthCover, lifeCover, listDocuments, localToday, month, parseDue, pct, policyValue, rupees, saveDocument, savePolicy, savePpf, short, sum,
   type Holding, type Policy, type PolicyKind, type Portfolio,
 } from './data'
 import { DeleteButton } from './manage'
@@ -14,11 +14,11 @@ const Field = ({ label, hint, children }: { label: string; hint?: ReactNode; chi
   <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>
 
 /** Echoes the amount in lakh or crore, so an extra zero is easy to spot. */
-function Money({ label, name, initial, required, hint }: { label: string; name: string; initial?: number | null; required?: boolean; hint?: string }) {
+function Money({ label, name, initial, required, hint, onValue }: { label: string; name: string; initial?: number | null; required?: boolean; hint?: string; onValue?: (n: number | null) => void }) {
   const [v, setV] = useState(initial == null ? '' : String(initial))
   const n = num(v)
   const echo = v.trim() === '' ? hint : n == null || n < 0 ? 'Enter a number, such as 150000' : `${rupees(n)}${n >= 1e5 ? ` (${short(n)})` : ''}`
-  return <Field label={label} hint={echo}><input name={name} inputMode="decimal" autoComplete="off" required={required} value={v} onChange={e => setV(e.target.value)} /></Field>
+  return <Field label={label} hint={echo}><input name={name} inputMode="decimal" autoComplete="off" required={required} value={v} onChange={e => { setV(e.target.value); onValue?.(num(e.target.value)) }} /></Field>
 }
 
 function read(form: FormData) {
@@ -161,9 +161,15 @@ export function InsurancePage({ p, reload }: Props) {
   const ed = useEditor<Policy>(reload)
   const e = ed.editing
   const [kind, setKind] = useState<PolicyKind>('life')
+  const thisYear = +localToday().slice(0, 4)
+  const [years, setYears] = useState(1) // how many years one payment covers
+  const [from, setFrom] = useState(thisYear)
+  const [typed, setTyped] = useState<number | null>(null)
+  const paidAhead = p.policies.reduce((s, x) => s + (x.advance ? x.annual_premium * advanceYears(x.advance).filter(y => y > thisYear).length : 0), 0)
   const worth = e && policyValue(p, e.id)
   const values = p.policies.flatMap(x => policyValue(p, x.id) ?? [])
-  const edit = (x: Policy | null) => { setKind(x?.kind ?? 'life'); setPdf(null); ed.open(x) }
+  const edit = (x: Policy | null) => { setKind(x?.kind ?? 'life'); startPremium(x); setPdf(null); ed.open(x) }
+  function startPremium(x: Policy | null) { setYears(x?.advance?.years ?? 1); setFrom(x?.advance?.from ?? thisYear); setTyped(x ? x.advance?.total ?? x.annual_premium : null) }
   const [pdf, setPdf] = useState<Pdf | null>(null)
   const got = pdf?.found
   const [docs, setDocs] = useState<Set<number>>(new Set())
@@ -178,7 +184,7 @@ export function InsurancePage({ p, reload }: Props) {
     try {
       const found = await readPolicyPdf(file, localToday(), password)
       setPdf({ file, state: 'ready', found })
-      if (found) { if (found.kind) setKind(found.kind); ed.refill() }
+      if (found) { if (found.kind) setKind(found.kind); if (found.premium != null) setTyped(found.premium); ed.refill() }
     } catch (err) {
       setPdf(err instanceof NeedsPassword ? { file, state: 'locked', msg: err.message } : { file, state: 'error', msg: (err as Error).message })
     }
@@ -201,12 +207,16 @@ export function InsurancePage({ p, reload }: Props) {
       const value = saves ? amount('worth', 'Current value') : null
       const paid = saves ? amount('paid', 'Premiums paid so far') : null
       if (paid != null && value == null) throw new Error('Enter the current value as well, so the gain can be worked out.')
+      const premium = amount('premium', 'Premium')!
+      const advance = years > 1 ? { total: premium, years, from } : null
+      if (advance && !premium) throw new Error('Enter the total premium you paid for all the years.')
+      if (advance && str('word') !== 'Matures' && str('date') && +str('date').slice(0, 4) < from + years - 1) throw new Error(`You have paid up to ${from + years - 1}, so the next date should be later, usually in ${from + years}.`)
       const id = await savePolicy(e?.id ?? null, {
-        name: str('name'), kind, cover: amount('cover', 'Cover')!, health_cover: kind === 'both' ? amount('health', 'Health cover')! : 0, annual_premium: amount('premium', 'Premium')!,
+        name: str('name'), kind, cover: amount('cover', 'Cover')!, health_cover: kind === 'both' ? amount('health', 'Health cover')! : 0, annual_premium: premium / years, advance,
         due_note: str('date') ? `${str('word')} ${fullDay(str('date'))}` : null,
       }, value == null ? null : { value, invested: paid ?? value })
       const file = pdf && (pdf.state === 'ready' || pdf.state === 'locked') ? pdf.file : null
-      setKind('life'); setPdf(null)
+      setKind('life'); startPremium(null); setPdf(null)
       if (file) {
         // The policy is already saved, so a failed upload must not invite saving it a second time.
         try { await saveDocument(id, file) } catch (err) { return { t: 'error', msg: `${str('name')} is saved, but its PDF is not: ${(err as Error).message}` } }
@@ -220,6 +230,7 @@ export function InsurancePage({ p, reload }: Props) {
         <div className="tile"><div className="t">Life cover</div><div className="big">{short(sum(p.policies, lifeCover))}</div>Paid to your family</div>
         <div className="tile peach"><div className="t">Health cover</div><div className="big">{short(sum(p.policies, healthCover))}</div>For hospital bills</div>
         <div className="tile"><div className="t">Premiums a year</div><div className="big">{rupees(sum(p.policies, x => x.annual_premium))}</div>{p.policies.length} {p.policies.length === 1 ? 'policy' : 'policies'}</div>
+        {paidAhead > 0 && <div className="tile"><div className="t">Paid in advance</div><div className="big">{rupees(paidAhead)}</div>For the years after {thisYear}</div>}
         {values.length > 0 && <div className="tile peach"><div className="t">Current value</div><div className="big">{rupees(sum(values, h => h.value))}</div>Counted in your net worth</div>}
       </div>
       <section className="card">
@@ -232,6 +243,7 @@ export function InsurancePage({ p, reload }: Props) {
             <div className="split" style={{ alignItems: 'center' }}>
               <div><div className="name">{x.name} · {coverText(x)} cover</div>
                 <div className="small">{[KINDS.find(k => k[0] === x.kind)?.[1], `${rupees(x.annual_premium)} a year`, policyValue(p, x.id) && `worth ${rupees(policyValue(p, x.id)!.value)} today`, x.due_note].filter(Boolean).join(' · ')}</div>
+                {x.advance && <div className="small">{advanceText(x.advance)}: {advanceYears(x.advance).map(y => `${y} ${rupees(x.annual_premium)}`).join(' · ')}</div>}
                 {d && d.date < localToday() && <div className="small down">This date has passed. Edit the policy to set the next one.</div>}</div>
               {x.is_sample ? <span className="pill">Sample</span> : <span className="tabs">{docs.has(x.id) && <button className="btn" aria-label={`View PDF: ${x.name}`} onClick={() => void view(x.id)}>PDF</button>}<button className="btn" disabled={ed.busy} aria-label={`Edit: ${x.name}`} onClick={() => edit(x)}>Edit</button>
                 <DeleteButton label="Delete" what={x.name} busy={ed.busy} onDelete={() => void ed.run(() => deletePolicies([x]), `Deleted ${x.name}.`)} /></span>}
@@ -248,13 +260,18 @@ export function InsurancePage({ p, reload }: Props) {
         <Field label="Policy name" hint="Leave out the policy number. It is not needed."><input name="name" required placeholder="LIC Jeevan Anand, self" defaultValue={got?.name ?? e?.name} /></Field>
         <Money label={kind === 'both' ? 'Life cover' : kind === 'health' ? 'Health cover' : 'Cover (sum assured)'} name="cover" required initial={got?.cover ?? e?.cover} hint={kind === 'health' ? 'The most it pays for treatment in a year' : 'The amount paid out on death'} />
         {kind === 'both' && <Money label="Health cover" name="health" required initial={got?.health ?? (e?.health_cover || null)} hint="The most it pays for treatment in a year" />}
-        <Money label="Premium for the full year" name="premium" required initial={got?.premium ?? e?.annual_premium} hint="If you pay monthly, multiply by 12. Enter 0 if fully paid." />
+        <Field label="One payment covers"><select name="years" value={years} onChange={x => setYears(+x.target.value)}>{[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n === 1 ? '1 year or less' : `${n} years, paid in advance`}</option>)}</select></Field>
+        <Money label={years > 1 ? `Total premium paid for ${years} years` : 'Premium for the full year'} name="premium" required initial={got?.premium ?? e?.advance?.total ?? e?.annual_premium} hint={years > 1 ? 'The whole amount you paid at once' : 'If you pay monthly, multiply by 12. Enter 0 if fully paid.'} onValue={setTyped} />
+        {years > 1 && <>
+          <Field label="First year covered"><select name="from" value={from} onChange={x => setFrom(+x.target.value)}>{[...new Set([from, ...Array.from({ length: 7 }, (_, i) => thisYear - 5 + i)])].sort().map(y => <option key={y}>{y}</option>)}</select></Field>
+          {!!typed && typed > 0 && <div className="note good" role="status"><div><b>{rupees(typed / years)} for each year</b><p>Counted in {advanceYears({ total: typed, years, from }).join(', ')}. The next payment is usually due in {from + years}.</p></div></div>}
+        </>}
         {saves && <>
           <Money label="Current value (optional)" name="worth" initial={got?.worth ?? worth?.value} hint="Surrender value or ULIP fund value today. Counts in your net worth." />
           <Money label="Premiums paid so far (optional)" name="paid" initial={got?.paid ?? (worth && worth.invested !== worth.value ? worth.invested : null)} hint="Used to work out your gain. Leave empty if unsure." />
         </>}
         <Field label="Next date is when it"><select name="word" defaultValue={due?.word ?? 'Renews'}>{DUE_WORDS.map(w => <option key={w} value={w}>{w === 'Premium due' ? 'Has a premium due' : w}</option>)}</select></Field>
-        <Field label="Next date (optional)" hint="Shows under Coming up on the overview"><input name="date" type="date" defaultValue={due?.date ?? ''} /></Field>
+        <Field label="Next date (optional)" hint={years > 1 ? `The date of the next payment, usually in ${from + years}` : 'Shows under Coming up on the overview'}><input name="date" type="date" defaultValue={due?.date ?? ''} /></Field>
         <Message s={ed.status} />
         <Buttons busy={ed.busy} editing={!!e} add="Add policy" cancel={() => edit(null)} />
       </form>

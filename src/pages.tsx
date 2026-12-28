@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import {
-  accountLabel, asOf, capitalGains, comingUp, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
+  accountLabel, asOf, capitalGains, comingUp, dueDay, advanceText, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
 } from './data'
 import { parseHoldings, parseSales, parseTrades, type Covers } from './statements'
@@ -191,7 +191,7 @@ export function Overview({ p }: { p: Portfolio }) {
           <div className="split"><h2>Insurance</h2>{p.policies.length > 0 && <span className="small">{rupees(sum(p.policies, x => x.annual_premium))} premium a year</span>}</div>
           {p.policies.length > 0 && <p className="sub">Life cover {short(sum(p.policies, lifeCover))} · Health cover {short(cover)}</p>}
           {p.policies.length ? <table style={{ marginTop: 10 }}><tbody>{p.policies.map(x => <tr key={x.id}>
-            <td><span className="name">{x.name}</span><br /><span className="small">{x.due_note}{policyValue(p, x.id) && <>{x.due_note && <br />}Worth {short(policyValue(p, x.id)!.value)} today</>}</span></td>
+            <td><span className="name">{x.name}</span><br /><span className="small">{x.advance && <>{advanceText(x.advance)}{x.due_note && <br />}</>}{x.due_note}{policyValue(p, x.id) && <>{(x.due_note || x.advance) && <br />}Worth {short(policyValue(p, x.id)!.value)} today</>}</span></td>
             <td className="r"><span className="name">{coverText(x)}</span><br /><span className="small">{rupees(x.annual_premium)} a year</span></td>
           </tr>)}</tbody></table> : <p className="empty">No policies recorded.</p>}
           <a className="more" style={{ display: 'inline-block', marginTop: 12 }} href="#/insurance">Add or update</a>
@@ -199,7 +199,7 @@ export function Overview({ p }: { p: Portfolio }) {
 
         {upcoming.length > 0 && <section className="card">
           <h2 style={{ marginBottom: 6 }}>Coming up</h2>
-          <table><tbody>{upcoming.map(r => <tr key={r.key}><td style={{ width: 72 }}><b>{day(r.due_on)}</b></td><td>{r.body}</td></tr>)}</tbody></table>
+          <table><tbody>{upcoming.map(r => <tr key={r.key}><td style={{ width: 72 }}><b>{dueDay(r.due_on)}</b></td><td>{r.body}</td></tr>)}</tbody></table>
         </section>}
       </aside>
     </div>
