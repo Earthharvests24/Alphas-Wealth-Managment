@@ -17,7 +17,7 @@ export class NeedsPassword extends Error {
 
 const MAX_PAGES = 15 // the schedule is at the front; the rest is policy wording
 
-async function readLines(file: File, password?: string): Promise<Line[]> {
+export async function readLines(file: File, password?: string): Promise<Line[]> {
   const [pdfjs, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')])
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), password })
@@ -56,14 +56,14 @@ async function readLines(file: File, password?: string): Promise<Line[]> {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const DATE = /\b(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4})\b|\b(\d{1,2})(?:st|nd|rd|th)?[-/ ,]*([A-Za-z]{3,9})[-/ ,]+(\d{4})\b|\b([A-Za-z]{3,9}) (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})\b/g
 
-function dates(text: string): string[] {
+export function dates(text: string): string[] {
   return [...text.matchAll(DATE)].flatMap(m => {
     const [d, mon, y] = m[1] ? [+m[1], +m[2], +m[3]] : m[4] ? [+m[4], MONTHS.indexOf(m[5].slice(0, 3).toLowerCase()) + 1, +m[6]] : [+m[8], MONTHS.indexOf(m[7].slice(0, 3).toLowerCase()) + 1, +m[9]]
     return mon >= 1 && mon <= 12 && d >= 1 && d <= 31 && y > 1950 && y < 2120 ? [`${y}-${String(mon).padStart(2, '0')}-${String(d).padStart(2, '0')}`] : []
   })
 }
 
-function amount(text: string): number | null {
+export function amount(text: string): number | null {
   for (const m of text.replace(DATE, ' ').matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|crores?|cr\b)?(?=(\s*(?:%|years?|yrs?|months?|days?|times))?)/gi)) {
     if (m[3]) continue
     const n = Number(m[1].replace(/,/g, '')) * (/^l/i.test(m[2] ?? '') ? 1e5 : /^c/i.test(m[2] ?? '') ? 1e7 : 1)

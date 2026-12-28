@@ -110,7 +110,7 @@ function PriceChart({ dots, avg, now, today, label }: { dots: { on: string; pric
   const near = Math.abs(top(now) - top(avg)) < 17
   const line = (text: string, v: number, cls: string, above: boolean) => <div className={`level ${cls}`} style={{ top: `${top(v)}%` }}>
     <span style={{ top: near ? (above ? -36 : 3) : -17 }}>{text}<b>{paise(v)}</b></span></div>
-  return <div className="plot" role="img" aria-label={label}>
+  return <div className="prices" role="img" aria-label={label}>
     {line('Price now', now, 'now', now >= avg)}{line('Your average', avg, 'avg', now < avg)}
     {dots.map((d, i) => { const size = 12 + 18 * Math.sqrt(d.money / most); return <i key={i} title={`${fullDay(d.on)}, ${d.sale ? 'sold' : 'bought'} at ${paise(d.price)}`} className={d.sale ? 'sale' : d.price <= now ? 'under' : 'over'} style={{ left: `${left(d.on)}%`, top: `${top(d.price)}%`, width: size, height: size, margin: `${-size / 2}px 0 0 ${-size / 2}px` }} /> })}
     {years.filter((_, i) => i % every === 0).map(y => <em key={y} style={{ left: `${left(`${y}-01-01`)}%` }}>{y}</em>)}

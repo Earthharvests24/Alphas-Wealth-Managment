@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import {
-  accountLabel, asOf, cashInfo, cashParts, isStale, capitalGains, comingUp, dueDay, advanceText, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
+  accountLabel, asOf, cashInfo, cashParts, isStale, capitalGains, comingUp, dueDay, advanceText, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, isProperty, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
 } from './data'
+import { propertiesOf } from './propertyData'
 import { parseHoldings, parseSales, parseTrades, type Covers } from './statements'
 
 const CLASSES: Record<AssetClass, { label: string; one: string; color: string }> = {
@@ -23,7 +24,7 @@ const Bar = ({ share }: { share: number }) => <div className="bar"><div style={{
 
 const RANGES = [['1W', 7], ['1M', 30], ['3M', 91], ['1Y', 365], ['ALL', Infinity]] as const
 
-function NetWorth({ p, total }: { p: Portfolio; total: number }) {
+function NetWorth({ p, total, choice, only }: { p: Portfolio; total: number; choice?: ReactNode; only: boolean }) {
   const [range, setRange] = useState<string>('1M')
   const days = RANGES.find(r => r[0] === range)![1]
   const last = Date.parse(asOf(p))
@@ -48,7 +49,9 @@ function NetWorth({ p, total }: { p: Portfolio; total: number }) {
         <div className="ranges">{RANGES.map(([r]) => <button key={r} aria-pressed={r === range} onClick={() => setRange(r)}>{r}</button>)}</div>
       </div>
       <div className="total">{rupees(total)}</div>
-      {change == null
+      {choice}
+      {only ? <p className="sub" style={{ margin: '12px 0 0' }}>Only money you could use fairly quickly. Property is left out, so the chart is hidden.</p>
+        : change == null
         ? <p className="empty">Import statements again later to see how this changes over time.</p>
         : <>
             <div className="change">
@@ -73,17 +76,22 @@ function NetWorth({ p, total }: { p: Portfolio; total: number }) {
 }
 
 export function Overview({ p }: { p: Portfolio }) {
-  const total = sum(p.holdings, h => h.value)
+  const [without, setWithout] = useState(false)
+  const owned = propertiesOf(p)
+  const everything = sum(p.holdings, h => h.value)
+  const total = without ? everything - sum(owned, o => o.h.value) : everything
   // Money sitting in a bank or in hand is not an investment, so it is left out of the gain.
   const cash = cashParts(p)
   const idle = [...cash.bank, ...cash.hand]
   const invested = sum(p.holdings, h => h.invested) - sum(idle, h => h.invested)
-  const gain = total - sum(idle, h => h.value) - invested
+  // A property is held at its value after the loan, but its gain is on the whole price.
+  const gain = everything - sum(idle, h => h.value) - invested + sum(owned, o => o.c.worth - o.h.value)
+  const upside = sum(owned, o => o.c.gain), loans = sum(owned, o => o.c.loan)
   const old = idle.filter(h => { const c = cashInfo(h); return c && isStale(c.date) }).length
   const byValue = [...p.holdings].sort((a, b) => b.value - a.value)
-  const named = byValue.filter(h => !(h.is_sample && h.name.startsWith('Other ')) && h.asset_class !== 'cash')
+  const named = byValue.filter(h => !(h.is_sample && h.name.startsWith('Other ')) && h.asset_class !== 'cash' && !(without && isProperty(h)))
   const top = named.slice(0, 7)
-  const rest = p.holdings.filter(h => !top.includes(h))
+  const rest = p.holdings.filter(h => !top.includes(h) && !(without && isProperty(h)))
   const ppf = p.holdings.filter(h => h.asset_class === 'ppf_epf')
   const onTrack = p.goals.filter(g => g.on_track).length
   const tax = capitalGains(p.sales, fyOf(asOf(p)))
@@ -94,14 +102,17 @@ export function Overview({ p }: { p: Portfolio }) {
   const upcoming = comingUp(p)
 
   const classes = (Object.keys(CLASSES) as AssetClass[])
-    .map(c => ({ ...CLASSES[c], share: total ? (sum(p.holdings.filter(h => h.asset_class === c), h => h.value) / total) * 100 : 0 }))
+    .map(c => ({ ...CLASSES[c], value: sum(p.holdings.filter(h => h.asset_class === c && !isProperty(h)), h => h.value) }))
+    .concat(without ? [] : [{ label: 'Property', one: 'Property', color: '#8A5A44', value: sum(owned, o => o.h.value) }])
+    .map(c => ({ ...c, share: total ? (c.value / total) * 100 : 0 }))
     .filter(c => c.share > 0)
   let offset = 0
 
   return (
     <div className="cols">
       <div className="wide">
-        <NetWorth p={p} total={total} />
+        <NetWorth p={p} total={total} only={without} choice={owned.length > 0 && <div className="tabs" role="group" aria-label="Net worth view" style={{ marginTop: 12 }}>
+          {[false, true].map(w => <button key={String(w)} className={`btn ${without === w ? 'primary' : ''}`} aria-pressed={without === w} onClick={() => setWithout(w)}>{w ? 'Without property' : 'With property'}</button>)}</div>} />
 
         <section className="row">
           <div className="tile peach">
@@ -128,7 +139,7 @@ export function Overview({ p }: { p: Portfolio }) {
             <thead><tr><th>Asset</th><th>Account</th><th className="r">1Y return</th><th className="r">Value</th></tr></thead>
             <tbody>
               {top.map(h => <tr key={h.id}>
-                <td><span className="name">{h.name}</span><br /><span className="small">{isPolicyValue(h) ? 'Policy value' : CLASSES[h.asset_class].one}</span></td>
+                <td><span className="name">{h.name}</span><br /><span className="small">{isPolicyValue(h) ? 'Policy value' : isProperty(h) ? 'Your share, after any loan' : CLASSES[h.asset_class].one}</span></td>
                 <td>{accountLabel(h)}</td>
                 <td className={`r ${h.asset_class === 'ppf_epf' ? '' : tone(h.one_year_return ?? 0)}`}>{h.one_year_return == null ? '—' : pct(h.one_year_return, 1, h.asset_class !== 'ppf_epf')}</td>
                 <td className="r name">{short(h.value)}</td>
@@ -191,6 +202,17 @@ export function Overview({ p }: { p: Portfolio }) {
           </> : <p className="empty">No PPF or EPF accounts recorded.</p>}
         </section>
 
+        <section id="property" className="card">
+          <div className="split" style={{ marginBottom: 14 }}><h2>Property</h2><a className="more" href="#/property">Add or update</a></div>
+          {owned.length ? <><div className="big">{short(sum(owned, o => o.h.value))}</div>
+            <table style={{ marginTop: 8 }}><tbody>
+              <tr><td>Worth now</td><td className="r name">{short(sum(owned, o => o.c.worth))}</td></tr>
+              <tr><td>Loans left</td><td className="r name">{loans ? short(-loans) : '₹0'}</td></tr>
+              <tr><td>Upside so far</td><td className={`r name ${tone(upside)}`}>{upside > 0 ? '+' : ''}{short(upside)}</td></tr>
+            </tbody></table>
+            {owned.some(o => o.c.old) && <p className="small down" style={{ marginTop: 8 }}>A rate is over 6 months old. Check it.</p>}</> : <p className="empty">No property recorded.</p>}
+        </section>
+
         <section id="cash" className="card">
           <div className="split" style={{ marginBottom: 14 }}><h2>Bank and FDs</h2><a className="more" href="#/bank">Add or update</a></div>
           {idle.length + cash.fd.length > 0 ? <>
@@ -228,7 +250,7 @@ export function Overview({ p }: { p: Portfolio }) {
 export function CapitalGains({ p }: { p: Portfolio }) {
   const fy = fyOf(asOf(p))
   const g = capitalGains(p.sales, fy)
-  const taxed = p.holdings.filter(h => h.asset_class !== 'ppf_epf' && !isPolicyValue(h))
+  const taxed = p.holdings.filter(h => h.asset_class !== 'ppf_epf' && !isPolicyValue(h) && !isProperty(h))
   const unrealised = sum(taxed, h => h.value - h.invested)
   const knowsTerm = taxed.every(h => h.short_term_gain != null)
   const shortPart = sum(taxed, h => h.short_term_gain ?? 0)

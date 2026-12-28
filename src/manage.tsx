@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { accountLabel, cashInfo, coverText, deleteHoldings, deletePoint, deletePolicies, deleteSales, deleteTrades, fullDay, fyLabel, fyOf, isPolicyValue, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
+import { deleteProperties, propertiesOf } from './propertyData'
+import { isProperty, accountLabel, cashInfo, coverText, deleteHoldings, deletePoint, deletePolicies, deleteSales, deleteTrades, fullDay, fyLabel, fyOf, isPolicyValue, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
 
 const KIND: Record<AssetClass, string> = { mutual_fund: 'Mutual funds', stock: 'Stocks', ppf_epf: 'PPF and EPF', gold: 'Gold', cash: 'Bank and FDs', other: 'Other' }
 
@@ -35,7 +36,7 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
     setBusy(false)
   }
 
-  const holdings: Group[] = groupBy(p.holdings.filter(h => !isPolicyValue(h)), h => `${accountLabel(h)} · ${KIND[h.asset_class]}`).map(([title, rows]) => ({
+  const holdings: Group[] = groupBy(p.holdings.filter(h => !isPolicyValue(h) && !isProperty(h)), h => `${accountLabel(h)} · ${KIND[h.asset_class]}`).map(([title, rows]) => ({
     key: 'h' + title, title, detail: `${count(rows.length)}, worth ${rupees(sum(rows, r => r.value))}`,
     remove: () => deleteHoldings(rows, !rows.some(cashInfo)), // cash rows differ in account text
     rows: rows.map(r => ({ key: String(r.id), name: r.name, amount: rupees(r.value), remove: () => deleteHoldings([r], false) })),
@@ -52,6 +53,11 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
   const policies: Group[] = p.policies.length ? [{
     key: 'p', title: 'Insurance policies', detail: count(p.policies.length), remove: () => deletePolicies(p.policies),
     rows: p.policies.map(x => ({ key: String(x.id), name: x.name, amount: coverText(x), remove: () => deletePolicies([x]) })),
+  }] : []
+  const owned = propertiesOf(p)
+  const property: Group[] = owned.length ? [{
+    key: 'r', title: 'Properties', detail: count(owned.length), remove: () => deleteProperties(owned),
+    rows: owned.map(o => ({ key: String(o.h.id), name: o.h.name, amount: rupees(o.c.worth), remove: () => deleteProperties([o]) })),
   }] : []
   const history: Group[] = p.points.length ? [{
     key: 'n', title: 'Net worth chart', detail: `${p.points.length} ${p.points.length === 1 ? 'day' : 'days'} recorded`,
@@ -81,6 +87,7 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
     {section('Holdings', 'Grouped by account. If a statement went into the wrong box, delete that group and upload it in the right one.', holdings)}
     {section('Capital gains', 'Grouped by account and financial year.', sales)}
     {trades.length > 0 && section('Transaction history', 'Purchases and sales behind each stock and fund.', trades)}
+    {property.length > 0 && section('Property', 'Deleting a property also deletes its papers.', property)}
     {section('Insurance', 'Policies you entered, with any current value.', policies)}
     {section('Net worth history', 'Deleting holdings corrects today. Remove an earlier day here if it was recorded with wrong data.', history)}
   </div>

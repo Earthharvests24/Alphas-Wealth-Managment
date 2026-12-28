@@ -63,7 +63,7 @@ export async function loadPortfolio(): Promise<Portfolio> {
 // Row level security limits every one of these to the signed-in user's own rows.
 
 type Reply = { error: { message: string } | null }
-const check = ({ error }: Reply) => { if (error) throw new Error(error.message) }
+export const check = ({ error }: Reply) => { if (error) throw new Error(error.message) }
 const utcToday = () => new Date().toISOString().slice(0, 10) // the date the database uses for imports
 const fyStart = (fy: number) => `${fy}-04-01`
 
@@ -85,7 +85,7 @@ async function forgetImport(source: string, rows: number) {
 }
 
 /** Restates today's net worth after holdings change. Earlier days keep what was recorded then. */
-async function restateToday() {
+export async function restateToday() {
   const left = (await loadPortfolio()).holdings
   const on_date = utcToday()
   check(left.length
@@ -160,10 +160,11 @@ export const coverText = (x: Policy) => (x.kind === 'both' ? `${short(x.cover)} 
  */
 const policyAccount = (id: number) => `Insurance policy ${id}`
 export const isPolicyValue = (h: Holding) => h.asset_class === 'other' && /^Insurance policy \d+$/.test(h.account)
+export const isProperty = (h: Holding) => h.asset_class === 'other' && h.account.startsWith('Property {')
 export const policyValue = (p: Portfolio, id: number) => p.holdings.find(h => isPolicyValue(h) && h.account === policyAccount(id))
 export const accountLabel = (h: Holding) => {
   const c = cashInfo(h)
-  return isPolicyValue(h) ? 'Insurance' : c ? (c.kind === 'hand' ? 'Cash in hand' : c.bank) : h.account
+  return isPolicyValue(h) ? 'Insurance' : isProperty(h) ? 'Property' : c ? (c.kind === 'hand' ? 'Cash in hand' : c.bank) : h.account
 }
 
 /**
@@ -231,8 +232,9 @@ export async function savePolicy(id: number | null, row: PolicyInput, worth: { v
 }
 
 // Policy PDFs sit in a private bucket at <user id>/<policy id>.pdf, which storage rules limit to their owner.
-const documents = () => supabase!.storage.from('policy-documents')
-async function documentFolder() {
+export const clearSample = async () => check(await supabase!.rpc('clear_sample_data'))
+export const documents = () => supabase!.storage.from('policy-documents')
+export async function documentFolder() {
   const { data } = await supabase!.auth.getSession()
   if (!data.session) throw new Error('Sign in again to use your documents.')
   return data.session.user.id

@@ -136,7 +136,7 @@ ol{margin:8px 0 0;padding-left:20px;font-size:13px;line-height:1.6;color:#2F3F38
 .hero>div>div{color:#D3E3DC}
 .hero .big{font-size:27px;line-height:1.3;color:#fff}
 .tools{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
-.tools input{flex:1 1 200px;min-width:0;min-height:44px;padding:10px 14px;border:1px solid #CFC6B1;border-radius:12px;font-size:16px;color:var(--ink);background:#fff}
+.tools>input{flex:1 1 200px;min-width:0;min-height:44px;padding:10px 14px;border:1px solid #CFC6B1;border-radius:12px;font-size:16px;color:var(--ink);background:#fff}
 .tools .btn{min-height:44px}
 .ledger{font-size:13px;font-variant-numeric:tabular-nums}
 .ledger th,.ledger td{padding:12px 7px;text-align:right;white-space:nowrap;border:0;border-bottom:1px solid #F0EADD}
@@ -152,12 +152,27 @@ ol{margin:8px 0 0;padding-left:20px;font-size:13px;line-height:1.6;color:#2F3F38
 .ledger tbody th a{white-space:normal;min-width:130px}
 .card>h2+.scroll{margin-top:14px}
 .ledger th[aria-sort$=ending] button{color:var(--ink);font-weight:600}
-.plot{position:relative;height:230px;margin:22px 96px 36px 12px;border-bottom:1px solid #CFC6B1}
+.prices{position:relative;height:230px;margin:22px 96px 36px 12px;border-bottom:1px solid #CFC6B1}
 .level{position:absolute;left:0;right:0;border-top:2px solid var(--accent);color:var(--accent)}
 .level.avg{border-top-style:dashed;border-color:#7A5B12;color:#7A5B12}
 .level span{position:absolute;left:100%;padding-left:8px;font-size:12px;line-height:1.35;white-space:nowrap}
 .level b{display:block}
-.plot i{position:absolute;border-radius:50%;border:2px solid var(--up);background:var(--up)}
-.plot i.over{border-color:var(--down);background:var(--down)}
-.plot i.sale{border-color:var(--ink);background:#fff}
-.plot em{position:absolute;top:100%;padding-top:8px;font-size:12px;font-style:normal;color:var(--muted)}
+.prices i{position:absolute;border-radius:50%;border:2px solid var(--up);background:var(--up)}
+.prices i.over{border-color:var(--down);background:var(--down)}
+.prices i.sale{border-color:var(--ink);background:#fff}
+.prices em{position:absolute;top:100%;padding-top:8px;font-size:12px;font-style:normal;color:var(--muted)}
+.prices.rates{margin:38px 44px 34px 34px;height:210px}
+.prices.rates svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.prices.rates i{width:14px;height:14px;margin:-7px 0 0 -7px;border:3px solid var(--accent);background:var(--accent)}
+.prices.rates i.first{background:#fff}
+.prices.rates b{position:absolute;transform:translate(-50%,-32px);font-size:13px;white-space:nowrap}
+.prices.rates em{transform:translateX(-50%);white-space:nowrap}
+.pair{display:flex;flex-wrap:wrap;gap:14px 12px;align-items:flex-end}
+.pair>.field{flex:1 1 118px;min-width:0}.pair>.full{flex:1 1 100%}
+.lines>div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #F0EADD}
+.lines>div>:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.lines .total{font-weight:600}
+.lines .small{display:block;font-weight:400}
+.half{flex:999 1 440px;min-width:0}.side{flex:1 1 300px;min-width:0}
+.sharebar{display:flex;height:22px;border-radius:99px;overflow:hidden;background:var(--accent);margin:14px 0 8px}
+.sharebar div{background:#F4A98B}
