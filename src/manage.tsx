@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { coverText, deleteHoldings, deletePoint, deletePolicies, deleteSales, deleteTrades, fullDay, fyLabel, fyOf, isPolicyValue, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
+import { accountLabel, cashInfo, coverText, deleteHoldings, deletePoint, deletePolicies, deleteSales, deleteTrades, fullDay, fyLabel, fyOf, isPolicyValue, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
 
-const KIND: Record<AssetClass, string> = { mutual_fund: 'Mutual funds', stock: 'Stocks', ppf_epf: 'PPF and EPF', gold: 'Gold', cash: 'Cash', other: 'Other' }
+const KIND: Record<AssetClass, string> = { mutual_fund: 'Mutual funds', stock: 'Stocks', ppf_epf: 'PPF and EPF', gold: 'Gold', cash: 'Bank and FDs', other: 'Other' }
 
 type Row = { key: string; name: string; amount: string; remove: () => Promise<void> }
 type Group = { key: string; title: string; detail: string; rows: Row[]; remove?: () => Promise<void> }
@@ -35,9 +35,9 @@ export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<
     setBusy(false)
   }
 
-  const holdings: Group[] = groupBy(p.holdings.filter(h => !isPolicyValue(h)), h => `${h.account} · ${KIND[h.asset_class]}`).map(([title, rows]) => ({
+  const holdings: Group[] = groupBy(p.holdings.filter(h => !isPolicyValue(h)), h => `${accountLabel(h)} · ${KIND[h.asset_class]}`).map(([title, rows]) => ({
     key: 'h' + title, title, detail: `${count(rows.length)}, worth ${rupees(sum(rows, r => r.value))}`,
-    remove: () => deleteHoldings(rows, true),
+    remove: () => deleteHoldings(rows, !rows.some(cashInfo)), // cash rows differ in account text
     rows: rows.map(r => ({ key: String(r.id), name: r.name, amount: rupees(r.value), remove: () => deleteHoldings([r], false) })),
   }))
   const sales: Group[] = groupBy(p.sales, s => `${s.account} · ${KIND[s.asset_class]} · ${fyLabel(fyOf(s.sold_on))}`).map(([title, rows]) => ({

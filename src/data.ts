@@ -161,7 +161,56 @@ export const coverText = (x: Policy) => (x.kind === 'both' ? `${short(x.cover)} 
 const policyAccount = (id: number) => `Insurance policy ${id}`
 export const isPolicyValue = (h: Holding) => h.asset_class === 'other' && /^Insurance policy \d+$/.test(h.account)
 export const policyValue = (p: Portfolio, id: number) => p.holdings.find(h => isPolicyValue(h) && h.account === policyAccount(id))
-export const accountLabel = (h: Holding) => (isPolicyValue(h) ? 'Insurance' : h.account)
+export const accountLabel = (h: Holding) => {
+  const c = cashInfo(h)
+  return isPolicyValue(h) ? 'Insurance' : c ? (c.kind === 'hand' ? 'Cash in hand' : c.bank) : h.account
+}
+
+/**
+ * Bank balances, cash and fixed deposits are holdings of class "cash". Their account text carries what the table has
+ * no column for: "Bank: SBI; 2026-12-28", "Hand; 2026-12-28" (balance dates) or "FD: SBI; 2025-04-01; added" (opening date).
+ */
+export type CashInfo = { kind: 'bank'; bank: string; date: string } | { kind: 'hand'; date: string } | { kind: 'fd'; bank: string; date: string; payout: boolean }
+export function cashInfo(h: Holding): CashInfo | null {
+  if (h.asset_class !== 'cash') return null
+  const m = h.account.match(/^(?:(Bank|FD): (.+)|Hand); (\d{4}-\d{2}-\d{2})(?:; (added|payout))?$/)
+  if (!m) return null
+  return m[1] === 'FD' ? { kind: 'fd', bank: m[2], date: m[3], payout: m[4] === 'payout' } : m[1] ? { kind: 'bank', bank: m[2], date: m[3] } : { kind: 'hand', date: m[3] }
+}
+/** Older or sample cash rows without details count as money in the bank. */
+export function cashParts(p: Portfolio) {
+  const of = (kind: string) => p.holdings.filter(h => h.asset_class === 'cash' && (cashInfo(h)?.kind ?? 'bank') === kind)
+  return { bank: of('bank'), hand: of('hand'), fd: of('fd') }
+}
+export const dayCount = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 864e5))
+export const isStale = (iso: string) => dayCount(iso, localToday()) > 30
+/** Compounds quarterly, as Indian banks do, or simple interest under six months. Stops growing at maturity. */
+export function fdValue(principal: number, rate: number, from: string, to: string, payout: boolean, on: string) {
+  if (payout) return principal
+  const years = dayCount(from, on < to ? on : to) / 365
+  const value = dayCount(from, to) < 181 ? principal * (1 + (rate / 100) * years) : principal * (1 + rate / 400) ** (4 * years)
+  return Math.round(value * 100) / 100
+}
+export async function saveCash(id: number | null, row: Pick<Holding, 'name' | 'value' | 'invested' | 'one_year_return' | 'matures_on'>, c: CashInfo) {
+  check(await supabase!.rpc('clear_sample_data'))
+  const account = c.kind === 'hand' ? `Hand; ${c.date}` : c.kind === 'bank' ? `Bank: ${c.bank}; ${c.date}` : `FD: ${c.bank}; ${c.date}; ${c.payout ? 'payout' : 'added'}`
+  const t = supabase!.from('holdings')
+  check(await (id == null ? t.insert({ ...row, account, asset_class: 'cash' }) : t.update({ ...row, account }).eq('id', id)))
+  await restateToday()
+}
+/** Saves today's value of each fixed deposit, so the net worth chart moves without an upload. */
+export async function growDeposits(p: Portfolio): Promise<boolean> {
+  const grown = p.holdings.flatMap(h => {
+    const c = cashInfo(h)
+    if (c?.kind !== 'fd' || h.one_year_return == null || !h.matures_on) return []
+    const value = fdValue(h.invested, h.one_year_return, c.date, h.matures_on, c.payout, localToday())
+    return Math.abs(value - h.value) >= 0.01 ? [{ id: h.id, value }] : []
+  })
+  if (!grown.length) return false
+  for (const g of grown) check(await supabase!.from('holdings').update({ value: g.value }).eq('id', g.id))
+  await restateToday()
+  return true
+}
 
 export async function savePolicy(id: number | null, row: PolicyInput, worth: { value: number; invested: number } | null): Promise<number> {
   check(await supabase!.rpc('clear_sample_data'))
@@ -258,7 +307,12 @@ export function comingUp(p: Portfolio) {
     if (!due || due.date < today) return []
     return [{ key: `p${x.id}`, due_on: due.date, body: due.word === 'Matures' ? `${x.name} matures` : `${x.name} premium, ${x.advance ? `last paid ${rupees(x.advance.total)} for ${x.advance.years} years` : rupees(x.annual_premium)}` }]
   })
-  return [...p.reminders.map(r => ({ key: `r${r.id}`, due_on: r.due_on, body: r.body })), ...policies].sort((a, b) => a.due_on.localeCompare(b.due_on)).slice(0, 8)
+  const deposits = p.holdings.flatMap(h => {
+    const c = cashInfo(h)
+    if (c?.kind !== 'fd' || !h.matures_on || h.matures_on < today) return []
+    return [{ key: `h${h.id}`, due_on: h.matures_on, body: `${c.bank} FD matures, about ${rupees(fdValue(h.invested, h.one_year_return ?? 0, c.date, h.matures_on, c.payout, h.matures_on))}` }]
+  })
+  return [...p.reminders.map(r => ({ key: `r${r.id}`, due_on: r.due_on, body: r.body })), ...policies, ...deposits].sort((a, b) => a.due_on.localeCompare(b.due_on)).slice(0, 8)
 }
 
 export function asOf(p: Portfolio) { return p.points.at(-1)?.on_date ?? localToday() }

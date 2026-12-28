@@ -7,21 +7,21 @@ import { DeleteButton } from './manage'
 import { NeedsPassword, readPolicyPdf, type Found } from './policyPdf'
 import { num } from './statements'
 
-type Props = { p: Portfolio; reload: () => Promise<void> }
+export type Props = { p: Portfolio; reload: () => Promise<void> }
 type Status = { t: 'error' | 'ok'; msg: string } | null
 
-const Field = ({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) =>
+export const Field = ({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) =>
   <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>
 
 /** Echoes the amount in lakh or crore, so an extra zero is easy to spot. */
-function Money({ label, name, initial, required, hint, onValue }: { label: string; name: string; initial?: number | null; required?: boolean; hint?: string; onValue?: (n: number | null) => void }) {
+export function Money({ label, name, initial, required, hint, onValue }: { label: string; name: string; initial?: number | null; required?: boolean; hint?: string; onValue?: (n: number | null) => void }) {
   const [v, setV] = useState(initial == null ? '' : String(initial))
   const n = num(v)
   const echo = v.trim() === '' ? hint : n == null || n < 0 ? 'Enter a number, such as 150000' : `${rupees(n)}${n >= 1e5 ? ` (${short(n)})` : ''}`
   return <Field label={label} hint={echo}><input name={name} inputMode="decimal" autoComplete="off" required={required} value={v} onChange={e => { setV(e.target.value); onValue?.(num(e.target.value)) }} /></Field>
 }
 
-function read(form: FormData) {
+export function read(form: FormData) {
   const str = (k: string) => String(form.get(k) ?? '').trim()
   const amount = (k: string, label: string) => {
     if (!str(k)) return null
@@ -33,7 +33,7 @@ function read(form: FormData) {
 }
 
 /** Shared add, edit and delete behaviour for both pages. */
-function useEditor<T extends { id: number }>(reload: () => Promise<void>) {
+export function useEditor<T extends { id: number }>(reload: () => Promise<void>) {
   const [editing, setEditing] = useState<T | null>(null)
   const [version, setVersion] = useState(0) // remounts the form so it starts clean
   const [busy, setBusy] = useState(false)
@@ -57,11 +57,11 @@ function useEditor<T extends { id: number }>(reload: () => Promise<void>) {
   return { editing, open, refill, version, busy, status, run, formRef }
 }
 
-const Buttons = ({ busy, editing, add, cancel }: { busy: boolean; editing: boolean; add: string; cancel: () => void }) => <div className="tabs">
+export const Buttons = ({ busy, editing, add, cancel }: { busy: boolean; editing: boolean; add: string; cancel: () => void }) => <div className="tabs">
   <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : add}</button>
   {editing && <button type="button" className="btn" disabled={busy} onClick={cancel}>Cancel</button>}
 </div>
-const Message = ({ s }: { s: Status }) => s && <p className={s.t} role={s.t === 'error' ? 'alert' : 'status'}>{s.msg}</p>
+export const Message = ({ s }: { s: Status }) => s && <p className={s.t} role={s.t === 'error' ? 'alert' : 'status'}>{s.msg}</p>
 
 // ---------- PPF and EPF ----------
 

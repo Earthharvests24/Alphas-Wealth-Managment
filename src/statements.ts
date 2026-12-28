@@ -204,3 +204,21 @@ export async function parseSales(file: File): Promise<ParsedSales> {
 export function heldOverAYear(bought: string, sold: string) {
   return sold > `${+bought.slice(0, 4) + 1}${bought.slice(4)}`
 }
+
+/** Reads the latest balance from a bank account statement, which may list the newest or the oldest entry first. */
+export async function parseBalance(file: File): Promise<{ balance: number; on: string }> {
+  const table = findTable(await readGrids(file), {
+    on: [/^(transaction|txn|tran|post(ing)?) date\b/, /^(value )?date\b/],
+    balance: [/^(closing |running |available |account )?balance\b/],
+  }, [['on'], ['balance']])
+  if (!table) throw new Error('No balance found. The statement needs a table with a date and a balance on each line.')
+  const rows = table.body.flatMap(r => {
+    const s = text(r[table.cols.balance]), on = date(r[table.cols.on]), n = num(s.replace(/\s*\(?(cr|dr)\.?\)?$/i, ''))
+    return on && n != null ? [{ on, balance: /dr\.?\)?$/i.test(s) ? -Math.abs(n) : n }] : []
+  })
+  if (!rows.length) throw new Error('The table was found, but no balance could be read.')
+  const first = rows[0], last = rows.at(-1)!
+  const latest = last.on >= first.on ? last : first
+  if (latest.balance < 0) throw new Error('This account is overdrawn, and the dashboard cannot record money you owe yet.')
+  return latest
+}

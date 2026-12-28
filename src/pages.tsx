@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import {
-  accountLabel, asOf, capitalGains, comingUp, dueDay, advanceText, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
+  accountLabel, asOf, cashInfo, cashParts, isStale, capitalGains, comingUp, dueDay, advanceText, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
 } from './data'
 import { parseHoldings, parseSales, parseTrades, type Covers } from './statements'
@@ -74,8 +74,12 @@ function NetWorth({ p, total }: { p: Portfolio; total: number }) {
 
 export function Overview({ p }: { p: Portfolio }) {
   const total = sum(p.holdings, h => h.value)
-  const invested = sum(p.holdings, h => h.invested)
-  const gain = total - invested
+  // Money sitting in a bank or in hand is not an investment, so it is left out of the gain.
+  const cash = cashParts(p)
+  const idle = [...cash.bank, ...cash.hand]
+  const invested = sum(p.holdings, h => h.invested) - sum(idle, h => h.invested)
+  const gain = total - sum(idle, h => h.value) - invested
+  const old = idle.filter(h => { const c = cashInfo(h); return c && isStale(c.date) }).length
   const byValue = [...p.holdings].sort((a, b) => b.value - a.value)
   const named = byValue.filter(h => !(h.is_sample && h.name.startsWith('Other ')) && h.asset_class !== 'cash')
   const top = named.slice(0, 7)
@@ -185,6 +189,19 @@ export function Overview({ p }: { p: Portfolio }) {
             </div>)}
             <p className="small" style={{ marginTop: 8 }}>Deposit by the 5th of a month to earn that month's interest.</p>
           </> : <p className="empty">No PPF or EPF accounts recorded.</p>}
+        </section>
+
+        <section id="cash" className="card">
+          <div className="split" style={{ marginBottom: 14 }}><h2>Bank and FDs</h2><a className="more" href="#/bank">Add or update</a></div>
+          {idle.length + cash.fd.length > 0 ? <>
+            <div className="big">{rupees(sum([...idle, ...cash.fd], h => h.value))}</div>
+            <table style={{ marginTop: 8 }}><tbody>
+              <tr><td>Cash in bank</td><td className="r name">{rupees(sum(cash.bank, h => h.value))}</td></tr>
+              <tr><td>Cash in hand</td><td className="r name">{rupees(sum(cash.hand, h => h.value))}</td></tr>
+              <tr><td><a className="more" href="#/fixed-deposits">Fixed deposits</a></td><td className="r name">{rupees(sum(cash.fd, h => h.value))}</td></tr>
+            </tbody></table>
+            {old > 0 && <p className="small down" style={{ marginTop: 8 }}>{old} {old === 1 ? 'balance is' : 'balances are'} over 30 days old.</p>}
+          </> : <p className="empty">No bank accounts or FDs recorded.</p>}
         </section>
 
         <section id="insurance" className="card">

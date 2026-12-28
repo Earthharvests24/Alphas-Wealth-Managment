@@ -1,9 +1,10 @@
 import { StrictMode, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Session } from '@supabase/supabase-js'
-import { asOf, day, fullDay, fyLabel, fyOf, loadPortfolio, supabase, type Portfolio } from './data'
+import { asOf, day, fullDay, fyLabel, fyOf, growDeposits, loadPortfolio, supabase, type Portfolio } from './data'
 import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pages'
 import { InsurancePage, PpfPage } from './accounts'
+import { BankPage, DepositsPage } from './bank'
 import { HoldingDetail, HoldingsPage } from './holdings'
 import { ManagePage } from './manage'
 import './styles.css'
@@ -13,6 +14,8 @@ const NAV: [string, string, ReactNode][] = [
   ['equity', 'Equity', <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />],
   ['mutual-funds', 'Mutual funds', <><circle cx="12" cy="12" r="9" /><path d="M12 3v9l6.5 6" /></>],
   ['ppf', 'PPF and EPF', <path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18" />],
+  ['bank', 'Bank accounts', <><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10h18M7 15h4" /></>],
+  ['fixed-deposits', 'Fixed deposits', <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3M12 15v2" /></>],
   ['insurance', 'Insurance', <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />],
   ['capital-gains', 'Capital gains', <><path d="M19 5L5 19" /><circle cx="7" cy="7" r="2" /><circle cx="17" cy="17" r="2" /></>],
   ['reports', 'Reports', <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />],
@@ -22,10 +25,12 @@ const NAV: [string, string, ReactNode][] = [
 ]
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
-  'overview': { title: 'Wealth overview', sub: 'Equity, mutual funds, PPF and insurance in one place.', view: p => <Overview p={p} /> },
+  'overview': { title: 'Wealth overview', sub: 'Equity, mutual funds, bank, FDs, PPF and insurance in one place.', view: p => <Overview p={p} /> },
   'equity': { title: 'Equity', sub: 'Every stock you hold. Tap one for its full history.', view: p => <HoldingsPage key="stock" p={p} cls="stock" /> },
   'mutual-funds': { title: 'Mutual funds', sub: 'Every fund you hold. Tap one for each instalment.', view: p => <HoldingsPage key="mutual_fund" p={p} cls="mutual_fund" /> },
   'ppf': { title: 'PPF and EPF', sub: 'Add each account from its passbook, and update the balance when it changes.', view: (p, reload) => <PpfPage p={p} reload={reload} /> },
+  'bank': { title: 'Bank accounts', sub: 'Your balance in each bank, and cash in hand.', view: (p, reload) => <BankPage p={p} reload={reload} /> },
+  'fixed-deposits': { title: 'Fixed deposits', sub: 'What each FD is worth today, and when it matures.', view: (p, reload) => <DepositsPage p={p} reload={reload} /> },
   'insurance': { title: 'Insurance', sub: 'Keep your life, health and other policies in one place.', view: (p, reload) => <InsurancePage p={p} reload={reload} /> },
   'capital-gains': { title: 'Capital gains', sub: 'Realised and unrealised gains, tax estimate and ways to lower it.', view: p => <CapitalGains p={p} /> },
   'reports': { title: 'Reports', sub: 'Monthly, quarterly and yearly comparison of what you put in and what it became.', view: p => <Reports p={p} /> },
@@ -43,7 +48,12 @@ function Shell() {
   const [busy, setBusy] = useState(false)
 
   const reload = useCallback(async () => {
-    try { setPortfolio(await loadPortfolio()); setError('') } catch (e) { setError((e as Error).message) }
+    try {
+      const p = await loadPortfolio()
+      setPortfolio(p); setError('')
+      // Fixed deposits earn interest daily. If saving that fails, yesterday's value is still a fair figure to show.
+      if (await growDeposits(p).catch(() => false)) setPortfolio(await loadPortfolio())
+    } catch (e) { setError((e as Error).message) }
   }, [])
   useEffect(() => { void reload() }, [reload])
   useEffect(() => {
@@ -109,7 +119,7 @@ function Shell() {
           <div className="asof">As of {fullDay(date)} · {fyLabel(fyOf(date))}</div>
         </header>
         {error && <p className="error" role="alert">{error}</p>}
-        {empty && !['import', 'manage', 'opportunities', 'ppf', 'insurance', 'equity', 'mutual-funds'].includes(pageId)
+        {empty && !['import', 'manage', 'opportunities', 'ppf', 'bank', 'fixed-deposits', 'insurance', 'equity', 'mutual-funds'].includes(pageId)
           ? <section className="card stack">
               <h2>No holdings yet</h2>
               <p>Import a statement to see your own numbers, or load the sample portfolio to look around first.</p>
