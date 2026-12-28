@@ -18,3 +18,7 @@ export const NAV: [string, string, ReactNode][] = [
 
 export const Icon = ({ name, size = 18 }: { name: string; size?: number }) =>
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{NAV.find(n => n[0] === name)?.[2]}</svg>
+
+/** The name, with a rising line that draws itself once when the page opens. */
+export const Brand = () => <div className="brand">Alphas
+  <svg width="46" height="22" viewBox="0 0 46 22" fill="none" aria-hidden="true"><path d="M2 19L11 13L18 16L28 8L33 10L42 3" pathLength="1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /><circle cx="42" cy="3" r="2.6" fill="currentColor" /></svg></div>

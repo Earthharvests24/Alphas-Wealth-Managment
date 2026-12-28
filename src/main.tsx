@@ -10,7 +10,7 @@ import { HoldingDetail, HoldingsPage } from './holdings'
 import { PropertyDetail, propertyLine, PropertyPage } from './property'
 import { propertyOf } from './propertyData'
 import { ManagePage } from './manage'
-import { Icon, NAV } from './icons'
+import { Brand, Icon, NAV } from './icons'
 import './styles.css'
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
@@ -90,7 +90,7 @@ function Shell() {
   return (
     <div className="app">
       <nav aria-label="Main">
-        <div className="brand">Alphas</div>
+        <Brand />
         {NAV.map(([to, label]) => (
           <a key={to} href={`#/${to}`} aria-current={pageId === to ? 'page' : undefined}>
             <Icon name={to} />{label}
@@ -153,7 +153,7 @@ function Login() {
   return (
     <div className="center">
       <form className="card login" onSubmit={submit}>
-        <div className="brand" style={{ padding: 0 }}>Alphas</div>
+        <Brand />
         <h2>{mode === 'in' ? 'Sign in' : 'Create your account'}</h2>
         <label>Email<input name="email" type="email" required autoComplete="email" /></label>
         <label>Password<input name="password" type="password" required minLength={8} autoComplete={mode === 'in' ? 'current-password' : 'new-password'} /></label>

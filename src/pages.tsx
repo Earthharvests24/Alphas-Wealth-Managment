@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import {
   accountLabel, asOf, cashInfo, cashParts, isStale, capitalGains, comingUp, dueDay, advanceText, coverText, day, fullDay, fyLabel, fyOf, healthCover, isPolicyValue, isProperty, lifeCover, LTCG_EXEMPTION, month, pct, policyValue, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
@@ -172,7 +172,28 @@ function PutIn({ groups }: { groups: { name: string; full: string; paid: number;
   </section>
 }
 
-const Kpi = ({ icon, label, value, first, children }: { icon: string; label: string; value: string; first?: boolean; children: ReactNode }) =>
+let counted = false
+/** Counts up to the figure the first time it is shown, unless the device asks for less motion. */
+function CountUp({ to }: { to: number }) {
+  const [share, setShare] = useState(() => (counted || matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0))
+  useEffect(() => {
+    counted = true
+    if (share === 1) return
+    let frame = 0
+    const start = performance.now()
+    const tick = (now: number) => {
+      const t = Math.min(1, Math.max(0, now - start) / 1100)
+      setShare(1 - (1 - t) ** 3)
+      if (t < 1) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+    // Runs once, from the state the figure was first shown in.
+  }, [])
+  return <>{rupees(share === 1 ? to : Math.round(to * share))}</>
+}
+
+const Kpi = ({ icon, label, value, first, children }: { icon: string; label: string; value: ReactNode; first?: boolean; children: ReactNode }) =>
   <div className={`kpi ${first ? 'first' : ''}`}><div className="icon"><Icon name={icon} size={21} /></div><div style={{ minWidth: 0 }}>{label}<div className={`big ${first ? 'total' : ''}`}>{value}</div>{children}</div></div>
 
 export function Overview({ p }: { p: Portfolio }) {
@@ -224,7 +245,7 @@ export function Overview({ p }: { p: Portfolio }) {
   return (
     <div className="stack">
       <section className="kpis" aria-label="Summary">
-        <Kpi first icon="overview" label={without ? 'Total wealth, without property' : 'Total wealth'} value={rupees(total)}>{p.holdings.length} {p.holdings.length === 1 ? 'holding' : 'holdings'}</Kpi>
+        <Kpi first icon="overview" label={without ? 'Total wealth, without property' : 'Total wealth'} value={<CountUp to={total} />}>{p.holdings.length} {p.holdings.length === 1 ? 'holding' : 'holdings'}</Kpi>
         <Kpi icon="equity" label="Equity and funds" value={short(sum(market, h => h.value))}>{marketPaid > 0 ? <span className={tone(marketGain)}>{marketGain < 0 ? '▼' : '▲'} {short(Math.abs(marketGain))}, {pct((marketGain / marketPaid) * 100)}</span> : 'Nothing imported yet'}</Kpi>
         <Kpi icon="property" label="Property" value={short(sum(owned, o => o.h.value))}>{!owned.length ? 'None recorded' : loans ? `After ${short(loans)} of loans` : 'No loans'}</Kpi>
         <Kpi icon="ppf" label="Safe savings" value={short(sum(safe, h => h.value))}>PPF, EPF, bank and FDs</Kpi>
