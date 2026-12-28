@@ -1,6 +1,7 @@
 import { cashParts, check, clearSample, healthCover, localToday, sum, supabase, type Portfolio } from './data'
 import { goalsOf, linkedOf, linkKey, neededSip, shareFor, yearsLeft } from './goalPlan'
 import { propertiesOf } from './propertyData'
+import { matchSlips, slipOf, slipsOf } from './slip'
 
 export type Direction = 'in' | 'out'
 export type Flow = { id: number; account: string; kind: 'bank' | 'card' | 'typed'; on_date: string; detail: string; payee: string; amount: number; direction: Direction; category: string; chosen: boolean; monthly: boolean }
@@ -99,19 +100,23 @@ export async function deleteFlows(rows: Flow[], whole: boolean) {
   if (whole && kind !== 'typed') check(await supabase!.from('imports').delete().eq('source', `${account} statement`))
 }
 
+/** The bank's own wording, or what a salary slip said. */
+export const wording = (f: Flow) => { const x = slipOf(f); return x ? `Salary slip for ${x.month}` : f.detail }
+
 // ---------- Adding it up ----------
 
 const monthOf = (d: string) => d.slice(0, 7)
 const before = (m: string) => { const [y, n] = m.split('-').map(Number); return n === 1 ? `${y - 1}-12` : `${y}-${String(n - 1).padStart(2, '0')}` }
 
-export type Books = { rows: Flow[]; months: string[]; full: string[]; skippedBills: Flow[]; paired: Flow[] }
+export type Books = { rows: Flow[]; months: string[]; full: string[]; skippedBills: Flow[]; paired: Flow[]; /** Bank entry behind each salary slip, by the slip's id. */ slips: Map<number, Flow> }
 /**
  * Works out what counts. A card bill is left out when that card's own statement covers the month before, because the
  * purchases are already counted one by one. Money that leaves one bank account and reaches another is a transfer.
  */
 export function booksOf(flows: Flow[]): Books {
   const cardMonths = new Set(flows.filter(f => f.kind === 'card').map(f => monthOf(f.on_date)))
-  const loose = (f: Flow) => f.kind === 'bank' && !f.chosen && f.amount >= 1000 && ['Other income', UNSORTED].includes(f.category)
+  const slips = matchSlips(flows), paid = new Set([...slips.values()].map(f => f.id))
+  const loose = (f: Flow) => f.kind === 'bank' && !f.chosen && !paid.has(f.id) && f.amount >= 1000 && ['Other income', UNSORTED].includes(f.category)
   const arrivals = flows.filter(f => loose(f) && f.direction === 'in'), pairs = new Set<number>()
   for (const out of flows) if (loose(out) && out.direction === 'out') {
     const match = arrivals.find(a => !pairs.has(a.id) && a.account !== out.account && a.amount === out.amount && Math.abs(Date.parse(a.on_date) - Date.parse(out.on_date)) <= 3 * 864e5)
@@ -119,15 +124,15 @@ export function booksOf(flows: Flow[]): Books {
   }
   const skippedBills = flows.filter(f => f.category === BILL && (f.kind === 'card' ? f.direction === 'in' : cardMonths.has(before(monthOf(f.on_date)))))
   const skip = new Set(skippedBills.map(f => f.id))
-  const rows = flows.map(f => (pairs.has(f.id) || skip.has(f.id) ? { ...f, category: MOVE } : f))
+  const rows = flows.map(f => (pairs.has(f.id) || skip.has(f.id) || slips.has(f.id) ? { ...f, category: MOVE } : paid.has(f.id) ? { ...f, category: 'Salary' } : f))
   const dated = flows.filter(f => !f.monthly).sort((a, b) => a.on_date.localeCompare(b.on_date))
   const months = [...new Set(dated.map(f => monthOf(f.on_date)))].sort()
   if (!months.length && flows.length) months.push(monthOf(localToday()))
-  // The first and last months are often only partly covered by the statements.
-  const first = dated[0]?.on_date, last = dated.at(-1)?.on_date
-  let full = months.filter(m => !(first && m === monthOf(first) && +first.slice(8) > 7) && !(last && m === monthOf(last) && +last.slice(8) < 24)).slice(-6)
+  // The first and last months are often only partly covered by the statements. Without statements, every month counts.
+  const stated = dated.filter(f => f.kind !== 'typed'), first = stated[0]?.on_date, last = stated.at(-1)?.on_date
+  let full = months.filter(m => !(first && last && (m < monthOf(first) || m > monthOf(last)))).filter(m => !(first && m === monthOf(first) && +first.slice(8) > 7) && !(last && m === monthOf(last) && +last.slice(8) < 24)).slice(-6)
   if (!full.length) full = months.slice(-1)
-  return { rows, months, full, skippedBills: skippedBills.filter(f => f.kind !== 'card'), paired: flows.filter(f => pairs.has(f.id)) }
+  return { rows, months, full, skippedBills: skippedBills.filter(f => f.kind !== 'card'), paired: flows.filter(f => pairs.has(f.id)), slips }
 }
 
 export type Line = { category: string; amount: number; rows: Flow[] }
@@ -136,9 +141,11 @@ export type Sheet = { earned: number; spent: number; invested: number; left: num
 export function sheetOf(b: Books, months: string[]): Sheet {
   const n = months.length || 1, wanted = new Set(months), by = new Map<string, Line>()
   let invested = 0, once = 0
+  // A salary typed in for every month steps aside in months that have a slip.
+  const slipMonths = new Set(slipsOf(b.rows).map(s => s.x.month)), open = months.filter(m => !slipMonths.has(m)).length / n
   const inView = b.rows.filter(f => f.monthly || wanted.has(monthOf(f.on_date)))
   for (const f of inView) {
-    const sort = sortOf(f.category), v = (sort === 'earn') === (f.direction === 'in') ? f.amount : -f.amount, share = f.monthly ? v : v / n
+    const sort = sortOf(f.category), v = (sort === 'earn') === (f.direction === 'in') ? f.amount : -f.amount, share = f.monthly ? v * (f.category === 'Salary' ? open : 1) : v / n
     if (sort === 'move') continue
     if (sort === 'invest') { invested += share; continue }
     if (sort === 'once') { once += share; if (n > 1) continue }

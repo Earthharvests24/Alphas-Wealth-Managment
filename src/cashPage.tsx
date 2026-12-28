@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import setup from '../supabase/migrations/20261228130000_cashflow.sql?raw'
 import {
-  ALL, booksOf, deleteFlows, EARN, importFlows, INVEST, moveFlows, NEEDS, ONCE, repeating, routeOf, sheetOf, sortOf, sortRows, typeFlow, UNSORTED, WANTS, type Books, type Flow, type Sheet,
+  ALL, booksOf, deleteFlows, EARN, importFlows, INVEST, moveFlows, NEEDS, ONCE, repeating, routeOf, sheetOf, sortOf, sortRows, typeFlow, UNSORTED, WANTS, wording, type Books, type Flow, type Sheet,
 } from './cash'
 import { readStatement, type Statement } from './cashParse'
 import { fullDay, localToday, rupees, short, sqlEditor, sum, type Portfolio } from './data'
 import { NeedsPassword } from './policyPdf'
+import { readSlip, replaces, saveSlip, slipsOf, type Slip, type SlipRead } from './slip'
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const monthName = (m: string, year = true) => `${MON[+m.slice(5) - 1]}${year ? ` ${m.slice(0, 4)}` : ''}`
@@ -49,9 +50,70 @@ function StatementFile({ file, p, reload, onDone }: { file: File; p: Portfolio; 
   </div>
 }
 
+/** One salary slip: what was read, for the owner to check and correct before it is saved. */
+function SlipFile({ file, p, reload, onDone }: { file: File; p: Portfolio; reload: () => Promise<void>; onDone: (msg: string | null) => void }) {
+  const [read, setRead] = useState<SlipRead | null>(null), [form, setForm] = useState({ month: '', employer: '', gross: '', tax: '', pf: '', net: '' })
+  const [msg, setMsg] = useState('Reading…'), [error, setError] = useState(''), [locked, setLocked] = useState(false), [busy, setBusy] = useState(false)
+  const live = useRef(true)
+  const show = (v?: number) => (v ? v.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : ''), value = (s: string) => Number(s.replace(/[^\d.]/g, '')) || 0
+  async function open(password?: string) {
+    setError(''); setMsg('Reading…'); setLocked(false)
+    try {
+      const r = await readSlip(file, password, { stopped: () => !live.current, onPage: n => live.current && setMsg(`Reading the picture, page ${n}. This takes a few seconds…`) })
+      if (!live.current) return
+      // Most people have one employer, so a slip without a clear name follows the last one.
+      setRead(r); setForm({ month: r.month ?? '', employer: r.employer ?? slipsOf(p.flows).at(-1)?.x.employer ?? '', gross: show(r.gross), tax: show(r.tax), pf: show(r.pf), net: show(r.net) })
+    } catch (e) { if (!live.current) return; if (e instanceof NeedsPassword) { setLocked(true); setError(e.wrong ? 'That password did not open it. Try again.' : '') } else { setError((e as Error).message); setRead({ adds: null }) } }
+  }
+  useEffect(() => { live.current = true; void open(); return () => { live.current = false } }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const net = value(form.net), gross = Math.max(value(form.gross), net), tax = value(form.tax), pf = value(form.pf), other = Math.round((gross - net - tax - pf) * 100) / 100
+  const slip: Slip = { month: form.month, employer: form.employer.trim(), gross, tax, pf, other: Math.max(0, other), net }
+  async function save() {
+    if (!form.month) return setError('Choose the month this slip is for.')
+    if (!net) return setError('Enter the take-home pay.')
+    if (other < -2) return setError('Tax and provident fund are more than the difference between gross pay and take-home. Please check the figures.')
+    setBusy(true); setError('')
+    try { await saveSlip(p.flows, slip); await reload(); onDone(`Saved your ${monthName(form.month)} salary slip.`) } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+  const [y, m] = localToday().split('-').map(Number), months = Array.from({ length: 36 }, (_, i) => { const d = new Date(Date.UTC(y, m - 1 - i, 1)); return d.toISOString().slice(0, 7) })
+  if (form.month && !months.includes(form.month)) months.push(form.month)
+  const box = (k: 'gross' | 'tax' | 'pf' | 'net', label: string) => <label className="field">{label}<input inputMode="decimal" placeholder="0" value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} onBlur={() => setForm(f => ({ ...f, [k]: show(value(f[k])) }))} /></label>
+  return <div className="stmt">
+    <div className="split"><b style={{ overflowWrap: 'anywhere' }}>{file.name}</b><button className="textlink more" onClick={() => onDone(null)}>Remove</button></div>
+    {locked && <form className="unlock" style={{ marginTop: 10 }} onSubmit={e => { e.preventDefault(); void open(String(new FormData(e.currentTarget).get('slippass'))) }}><p className="small" style={{ flex: '1 1 100%' }}>This slip has a password, often your PAN or date of birth. It is used only on this device and is not saved.</p><input name="slippass" type="password" required autoComplete="off" aria-label="Salary slip password" /><button className="btn">Open</button></form>}
+    {!read && !locked && !error && <p className="small" role="status">{msg}</p>}
+    {read && <>
+      <p className={read.net == null ? 'error small' : 'small'} style={{ marginTop: 10 }}>{read.net == null ? 'The take-home pay could not be read. Please fill in the boxes.' : read.adds ? 'Read from your slip, and gross pay less deductions equals take-home. Check it and save.' : read.adds === false ? 'Gross pay less deductions does not equal take-home on this slip, so check each figure before you save.' : 'Read from your slip. Please check each figure before you save.'}</p>
+      <div className="pair form2"><label className="field">Month<select value={form.month} onChange={e => setForm({ ...form, month: e.target.value })}><option value="">Choose</option>{months.map(v => <option key={v} value={v}>{monthName(v)}</option>)}</select></label>
+        <label className="field">Employer<input value={form.employer} maxLength={60} onChange={e => setForm({ ...form, employer: e.target.value })} /></label>
+        {box('gross', 'Gross pay (₹)')}{box('tax', 'Income tax (₹)')}{box('pf', 'Provident fund (₹)')}{box('net', 'Take-home pay (₹)')}</div>
+      {other > 0 && <p className="small" style={{ marginTop: 10 }}>Other deductions: {rupees(other)}</p>}
+      {form.month && replaces(p.flows, slip).length > 0 && <p className="small" style={{ marginTop: 6 }}>You already saved a slip for this month. Saving replaces it.</p>}
+      <button className="btn primary" style={{ marginTop: 12 }} disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save salary'}</button></>}
+    {error && <p className="error" role="alert" style={{ marginTop: 10 }}>{error}</p>}
+  </div>
+}
+
+/** Every saved slip, and what tax and provident fund add up to this financial year. */
+function Slips({ p, b, act, busy }: { p: Portfolio; b: Books; act: (work: () => Promise<void>, msg: string) => Promise<void>; busy: boolean }) {
+  const all = slipsOf(p.flows).sort((x, y) => y.x.month.localeCompare(x.x.month))
+  if (!all.length) return null
+  const [y, m] = localToday().split('-').map(Number), start = `${m > 3 ? y : y - 1}-04`, year = all.filter(s => s.x.month >= start), t = (k: 'gross' | 'tax' | 'pf' | 'net') => sum(year, s => s.x[k])
+  const covered = (v: string) => all.some(s => s.x.month === v) || sheetOf(b, [v]).earn.some(l => l.category === 'Salary'), missing = b.full.filter(v => !covered(v))
+  const twice = all.filter(s => !b.slips.has(s.f.id) && p.flows.some(f => f.kind === 'bank' && f.direction === 'in' && f.category === 'Salary' && f.on_date.slice(0, 7) === s.x.month))
+  return <section className="card"><h2>Your salary</h2><p className="sub">Your take-home pay counts as money in. Tax and provident fund are taken out before it reaches you, so they are shown here and not in your spending.</p>
+    {year.length > 0 && <div className="flow"><div><span className="small">Gross pay this financial year</span><div className="big">{short(t('gross'))}</div></div><div><span className="small">Income tax paid</span><div className="big">{short(t('tax'))}</div></div><div><span className="small">Into provident fund</span><div className="big hot">{short(t('pf'))}</div></div><div><span className="small">Take-home</span><div className="big">{short(t('net'))}</div></div></div>}
+    {missing.length > 0 && <p className="small" style={{ marginBottom: 10 }}>No salary found for {missing.map(v => monthName(v)).join(', ')}. Add those slips so your monthly average is right.</p>}
+    {twice.length > 0 && <div className="note warn" style={{ marginBottom: 12 }}><b className="k">Check this</b><span>Your bank also shows a different salary in {twice.map(s => monthName(s.x.month)).join(', ')}. Both are counted. If they are the same salary, delete that slip.</span></div>}
+    <div className="scroll years" tabIndex={0} role="region" aria-label="Salary slips"><table className="ledger"><thead><tr><th>Month</th><th>Gross pay</th><th>Income tax</th><th>Provident fund</th><th>Other</th><th>Take-home</th><th></th></tr></thead><tbody>{all.map(({ f, x }) => <tr key={f.id}><th>{monthName(x.month)}<div className="small">{x.employer || 'Salary'}{b.slips.has(f.id) && ' · found in your bank, counted once'}</div></th><td>{rupees(x.gross)}</td><td>{rupees(x.tax)}</td><td>{rupees(x.pf)}</td><td>{rupees(x.other)}</td><td>{rupees(x.net)}</td><td><button className="btn" disabled={busy} aria-label={`Delete the ${monthName(x.month)} slip`} onClick={() => void act(() => deleteFlows([f], false), `Deleted the ${monthName(x.month)} slip.`)}>✕</button></td></tr>)}</tbody></table></div>
+    <p className="small" style={{ marginTop: 12 }}>Keep your total provident fund balance up to date in <a className="more" href="#/ppf">PPF and EPF</a>. It is not added there from the slips.</p></section>
+}
+
 function AddMoney({ p, reload }: { p: Portfolio; reload: () => Promise<void> }) {
-  const [files, setFiles] = useState<{ key: number; file: File }[]>([]), [ok, setOk] = useState(''), [error, setError] = useState('')
+  const [files, setFiles] = useState<{ key: number; file: File; slip: boolean }[]>([]), [ok, setOk] = useState(''), [error, setError] = useState('')
   const [way, setWay] = useState<'in' | 'out'>('out'), [busy, setBusy] = useState(false), next = useRef(1), form = useRef<HTMLFormElement>(null)
+  const choose = (list: FileList | null, slip: boolean) => { const f = [...list ?? []].map(file => ({ key: next.current++, file, slip })); setOk(''); setFiles(all => [...all, ...f]) }
+  const queue = (slip: boolean) => files.filter(f => f.slip === slip).map(f => { const props = { file: f.file, p, reload, onDone: (m: string | null) => { setFiles(all => all.filter(v => v.key !== f.key)); if (m) setOk(m) } }; return slip ? <SlipFile key={f.key} {...props} /> : <StatementFile key={f.key} {...props} /> })
   async function add(d: FormData) {
     const amount = Number(String(d.get('amount')).replace(/[^\d.]/g, '')), detail = String(d.get('detail')).trim(), monthly = d.get('often') === 'monthly', category = String(d.get('category'))
     setError(''); setOk('')
@@ -62,10 +124,15 @@ function AddMoney({ p, reload }: { p: Portfolio; reload: () => Promise<void> }) 
   }
   return <section className="card" id="add"><h2>Add your money in and out</h2>
     <div className="cols" style={{ marginTop: 16 }}>
-      <div className="half"><h3>Upload bank and card statements</h3>
-        <label className="drop"><input type="file" multiple accept=".csv,.xlsx,.xls,.tsv,.txt,.pdf,application/pdf,image/*" aria-label="Bank or card statement" onChange={e => { const f = [...e.target.files ?? []].map(file => ({ key: next.current++, file })); e.target.value = ''; setOk(''); setFiles(all => [...all, ...f]) }} />
+      <div className="half"><h3>On a salary? Upload your salary slip</h3>
+        <label className="drop"><input type="file" multiple accept=".pdf,application/pdf,image/*" aria-label="Salary slip" onChange={e => { choose(e.target.files, true); e.target.value = '' }} />
+          <b style={{ color: 'var(--ink)' }}>Choose slips</b> (PDF or photo, one or several months)</label>
+        {queue(true)}
+        <p className="small" style={{ margin: '10px 0 26px' }}>It fills in your gross pay, tax, provident fund and take-home. If the same salary is in your bank statement, it is counted once.</p>
+        <h3>Upload bank and card statements</h3>
+        <label className="drop"><input type="file" multiple accept=".csv,.xlsx,.xls,.tsv,.txt,.pdf,application/pdf,image/*" aria-label="Bank or card statement" onChange={e => { choose(e.target.files, false); e.target.value = '' }} />
           <b style={{ color: 'var(--ink)' }}>Choose files</b> (Excel, CSV or PDF)</label>
-        {files.map(f => <StatementFile key={f.key} file={f.file} p={p} reload={reload} onDone={m => { setFiles(all => all.filter(v => v.key !== f.key)); if (m) setOk(m) }} />)}
+        {queue(false)}
         <ol><li>In your bank's website or app, open Statements and choose the last 6 months.</li><li>Download Excel or CSV if you can. PDF works too.</li><li>Do the same for each credit card, so its spending is split into food, travel and so on.</li></ol>
         <p className="small" style={{ marginTop: 10 }}>Files are read on your device. Only the payments are saved, with long account and phone numbers shortened.</p></div>
       <form className="side" ref={form} onSubmit={e => { e.preventDefault(); void add(new FormData(e.currentTarget)) }}><h3>Or type it in</h3>
@@ -121,7 +188,7 @@ export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
   const list = useRef<HTMLElement>(null)
   if (!p.flowsReady) return <div className="stack"><section className="card"><h2>One quick setup, then this page is ready</h2><p className="sub">Your database needs a place to keep income and expenses. Nothing you already have changes.</p>
     <ol style={{ fontSize: 14 }}><li style={{ marginBottom: 12 }}><button className="btn primary" onClick={() => void navigator.clipboard.writeText(setup).then(() => setCopied('Copied.'), () => setCopied('Copying was blocked. Open "See the setup text" below and copy it by hand.'))}>Copy the setup text</button> <span role="status" className="small">{copied}</span></li>
-      <li style={{ marginBottom: 12 }}><a className="btn" href={sqlEditor} target="_blank" rel="noreferrer">Open Supabase</a> <span className="small">Opens an empty box in your Alphas project.</span></li><li>Click in the box, paste, and press Run. If it asks you to confirm, choose Run again. It should say "Success".</li><li>Come back here and <button className="textlink more" onClick={() => location.reload()}>refresh the page</button>.</li></ol>
+      <li style={{ marginBottom: 12 }}><a className="btn" href={sqlEditor} target="_blank" rel="noreferrer">Open Supabase</a> <span className="small">Opens an empty box in your Alphas project.</span></li><li>Click in the box, paste, click once on an empty part so nothing is highlighted, and press Run. If it asks you to confirm, choose Run again. It should say "Success".</li><li>Come back here and <button className="textlink more" onClick={() => location.reload()}>refresh the page</button>.</li></ol>
     <details className="assume"><summary>See the setup text</summary><pre className="setup" tabIndex={0}>{setup}</pre></details></section></div>
 
   const b: Books = booksOf(p.flows), add = <AddMoney key="add" p={p} reload={reload} />
@@ -149,7 +216,7 @@ export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
   const guide = (l: string, v: number, g: string) => <div><span>{l}<span className="small"> · guide {g}</span></span><span className="track3"><i style={{ width: `${Math.max(0, Math.min(100, v))}%` }} /></span><b className="r">{v}%</b></div>
 
   return <div className="stack">
-    <div className="split"><div className="ranges" role="group" aria-label="Period"><button aria-pressed={!chosen} onClick={() => setView('avg')}>Monthly average</button>{[...b.months].reverse().slice(0, 12).map(m => <button key={m} aria-pressed={view === m} onClick={() => setView(m)}>{monthName(m, m.slice(0, 4) !== localToday().slice(0, 4))}</button>)}</div><a className="btn" href="#/expenses" onClick={e => { e.preventDefault(); document.getElementById('add')?.scrollIntoView({ behavior: 'smooth' }) }}>+ Add statements</a></div>
+    <div className="split"><div className="ranges" role="group" aria-label="Period"><button aria-pressed={!chosen} onClick={() => setView('avg')}>Monthly average</button>{[...b.months].reverse().slice(0, 12).map(m => <button key={m} aria-pressed={view === m} onClick={() => setView(m)}>{monthName(m, m.slice(0, 4) !== localToday().slice(0, 4))}</button>)}</div><a className="btn" href="#/expenses" onClick={e => { e.preventDefault(); document.getElementById('add')?.scrollIntoView({ behavior: 'smooth' }) }}>+ Add statements or salary</a></div>
     {note && <p className={note.t} role="status">{note.msg}</p>}
     <div className="kpis">{kpi('Money in', money(s.earned), s.earn[0] ? `Mostly ${s.earn[0].category.toLowerCase()}` : 'No income found yet', true)}{kpi('Spent', money(s.spent), s.earned > 0 ? `${pc(s.spent, s.earned)}% of income` : 'No income to compare')}{kpi('Invested', money(s.invested), s.invested < 0 ? 'More taken out than put in' : s.earned > 0 ? `${pc(s.invested, s.earned)}% of income` : 'SIPs and other investments')}{kpi(s.left >= 0 ? 'Left over' : 'Taken from savings', money(Math.abs(s.left)), s.left >= 0 ? 'Not invested yet' : 'You used more than came in', false, s.left < 0 ? 'down' : '')}</div>
 
@@ -163,13 +230,15 @@ export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
       <div className="scroll"><table className="sortlist"><tbody>{unsorted.slice(0, 8).map(g => <tr key={g[0].id}><td><div className="name">{g[0].payee || g[0].detail}</div><div className="small">{g.length === 1 ? fullDay(g[0].on_date) : `${g.length} payments`} · {g[0].direction === 'in' ? 'money in' : 'money out'}</div></td><td className="r">{rupees(Math.round(sum(g, f => f.amount)))}</td><td><fieldset disabled={busy}><TypePicker value={g[0].category} label={g[0].payee || g[0].detail} types={types} onPick={c => move(g[0], c)} /></fieldset></td></tr>)}</tbody></table></div>
       {unsorted.length > 8 && <p className="small">{unsorted.length - 8} smaller ones follow as you sort these.</p>}</section>}
 
+    <Slips p={p} b={b} act={act} busy={busy} />
+
     <section className="card" ref={list}><h2>What you spend on</h2><p className="sub">{per[0].toUpperCase() + per.slice(1)}. Open a type to see each payment or move it.</p>
       {!s.spend.length && <p className="empty">No spending found.</p>}
       {s.spend.map(l => { const w = avg.spend.find(v => v.category === l.category)?.amount ?? 0, most = Math.max(...s.spend.map(v => v.amount), 1); return <details className="spend" key={l.category} open={open === l.category} onToggle={e => { const on = e.currentTarget.open; setOpen(o => (on ? l.category : o === l.category ? '' : o)) }}>
         <summary><span>{l.category}</span><span className="track3"><i style={{ width: `${Math.max(0, l.amount / most * 100)}%`, background: 'var(--other)' }} /></span><b className="r">{money(l.amount)}</b><span className="small r">{chosen && w > 0 && Math.abs(l.amount - w) > 500 ? `${rupees(Math.round(Math.abs(l.amount - w)))} ${l.amount > w ? 'above' : 'below'} usual` : `${pc(l.amount, s.spent)}%`}</span></summary>
-        {open === l.category && <div className="scroll"><table className="sortlist"><tbody>{[...l.rows].sort((x, y) => y.on_date.localeCompare(x.on_date)).slice(0, 60).map(f => <tr key={f.id}><td><div className="name">{f.payee || f.detail}</div><div className="small" title={f.detail}>{f.monthly ? 'Every month' : fullDay(f.on_date)} · {f.account}{f.direction === 'in' && ' · refund'}</div></td><td className="r">{f.direction === 'in' ? '−' : ''}{rupees(f.amount)}</td><td><fieldset disabled={busy}><TypePicker value={f.category} label={f.payee || f.detail} types={types} onPick={c => move(f, c)} /></fieldset></td><td className="r">{f.kind === 'typed' && <button className="btn" disabled={busy} aria-label={`Delete ${f.payee || f.detail}`} onClick={() => void act(() => deleteFlows([f], false), 'Deleted.')}>✕</button>}</td></tr>)}</tbody></table>{l.rows.length > 60 && <p className="small">Showing the latest 60. Choose a month above to see the rest.</p>}</div>}</details> })}
+        {open === l.category && <div className="scroll"><table className="sortlist"><tbody>{[...l.rows].sort((x, y) => y.on_date.localeCompare(x.on_date)).slice(0, 60).map(f => <tr key={f.id}><td><div className="name">{f.payee || f.detail}</div><div className="small" title={wording(f)}>{f.monthly ? 'Every month' : fullDay(f.on_date)} · {f.account}{f.direction === 'in' && ' · refund'}</div></td><td className="r">{f.direction === 'in' ? '−' : ''}{rupees(f.amount)}</td><td><fieldset disabled={busy}><TypePicker value={f.category} label={f.payee || f.detail} types={types} onPick={c => move(f, c)} /></fieldset></td><td className="r">{f.kind === 'typed' && <button className="btn" disabled={busy} aria-label={`Delete ${f.payee || f.detail}`} onClick={() => void act(() => deleteFlows([f], false), 'Deleted.')}>✕</button>}</td></tr>)}</tbody></table>{l.rows.length > 60 && <p className="small">Showing the latest 60. Choose a month above to see the rest.</p>}</div>}</details> })}
       {s.monthlyRows.some(f => ['earn', 'invest', 'once'].includes(sortOf(f.category))) && <details className="spend" open={open === '+in'} onToggle={e => { const on = e.currentTarget.open; setOpen(o => (on ? '+in' : o === '+in' ? '' : o)) }}><summary className="plain"><span>Income, investments and one-time costs</span></summary>
-        {open === '+in' && <div className="scroll"><table className="sortlist"><tbody>{s.monthlyRows.filter(f => ['earn', 'invest', 'once'].includes(sortOf(f.category))).sort((x, y) => y.on_date.localeCompare(x.on_date)).slice(0, 100).map(f => <tr key={f.id}><td><div className="name">{f.payee || f.detail}</div><div className="small" title={f.detail}>{f.monthly ? 'Every month' : fullDay(f.on_date)} · {f.account}</div></td><td className="r">{f.direction === 'in' ? '+' : '−'}{rupees(f.amount)}</td><td><fieldset disabled={busy}><TypePicker value={f.category} label={f.payee || f.detail} types={types} onPick={c => move(f, c)} /></fieldset></td><td className="r">{f.kind === 'typed' && <button className="btn" disabled={busy} aria-label={`Delete ${f.payee || f.detail}`} onClick={() => void act(() => deleteFlows([f], false), 'Deleted.')}>✕</button>}</td></tr>)}</tbody></table></div>}</details>}
+        {open === '+in' && <div className="scroll"><table className="sortlist"><tbody>{s.monthlyRows.filter(f => ['earn', 'invest', 'once'].includes(sortOf(f.category))).sort((x, y) => y.on_date.localeCompare(x.on_date)).slice(0, 100).map(f => <tr key={f.id}><td><div className="name">{f.payee || f.detail}</div><div className="small" title={wording(f)}>{f.monthly ? 'Every month' : fullDay(f.on_date)} · {f.account}</div></td><td className="r">{f.direction === 'in' ? '+' : '−'}{rupees(f.amount)}</td><td><fieldset disabled={busy}><TypePicker value={f.category} label={f.payee || f.detail} types={types} onPick={c => move(f, c)} /></fieldset></td><td className="r">{f.kind === 'typed' && <button className="btn" disabled={busy} aria-label={`Delete ${f.payee || f.detail}`} onClick={() => void act(() => deleteFlows([f], false), 'Deleted.')}>✕</button>}</td></tr>)}</tbody></table></div>}</details>}
     </section>
 
     <div className="cols">
