@@ -1,0 +1,77 @@
+import { useState } from 'react'
+import { deleteHoldings, deletePoint, deleteSales, fullDay, fyLabel, fyOf, rupees, signed, sum, type AssetClass, type Portfolio } from './data'
+
+const KIND: Record<AssetClass, string> = { mutual_fund: 'Mutual funds', stock: 'Stocks', ppf_epf: 'PPF and EPF', gold: 'Gold', cash: 'Cash', other: 'Other' }
+
+type Row = { key: string; name: string; amount: string; remove: () => Promise<void> }
+type Group = { key: string; title: string; detail: string; rows: Row[]; remove?: () => Promise<void> }
+
+function groupBy<T>(rows: T[], key: (r: T) => string) {
+  const map = new Map<string, T[]>()
+  for (const r of rows) map.set(key(r), [...(map.get(key(r)) ?? []), r])
+  return [...map]
+}
+const count = (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`
+
+/** Deleting cannot be undone, so every delete button asks once more in place. */
+function DeleteButton({ label, what, busy, onDelete }: { label: string; what: string; busy: boolean; onDelete: () => void }) {
+  const [asking, setAsking] = useState(false)
+  if (!asking) return <button className="btn danger" disabled={busy} aria-label={`${label}: ${what}`} onClick={() => setAsking(true)}>{label}</button>
+  return <span className="tabs" role="group" aria-label={`Delete ${what}?`}>
+    <button className="btn danger solid" disabled={busy} onClick={onDelete}>{busy ? 'Deleting…' : 'Yes, delete'}</button>
+    <button className="btn" disabled={busy} onClick={() => setAsking(false)}>Keep</button>
+  </span>
+}
+
+export function ManagePage({ p, reload }: { p: Portfolio; reload: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [state, setState] = useState<{ t: 'error' | 'ok'; msg: string } | null>(null)
+
+  async function run(what: string, remove: () => Promise<void>) {
+    setBusy(true); setState(null)
+    try { await remove(); setState({ t: 'ok', msg: `Deleted ${what}.` }) }
+    catch (e) { setState({ t: 'error', msg: `Could not finish deleting ${what}: ${(e as Error).message}` }) }
+    await reload()
+    setBusy(false)
+  }
+
+  const holdings: Group[] = groupBy(p.holdings, h => `${h.account} · ${KIND[h.asset_class]}`).map(([title, rows]) => ({
+    key: 'h' + title, title, detail: `${count(rows.length)}, worth ${rupees(sum(rows, r => r.value))}`,
+    remove: () => deleteHoldings(rows, true),
+    rows: rows.map(r => ({ key: String(r.id), name: r.name, amount: rupees(r.value), remove: () => deleteHoldings([r], false) })),
+  }))
+  const sales: Group[] = groupBy(p.sales, s => `${s.account} · ${KIND[s.asset_class]} · ${fyLabel(fyOf(s.sold_on))}`).map(([title, rows]) => ({
+    key: 's' + title, title, detail: `${count(rows.length)}, gain ${signed(sum(rows, r => r.gain))}`,
+    remove: () => deleteSales(rows, true),
+    rows: rows.map(r => ({ key: String(r.id), name: `${r.asset}, sold ${fullDay(r.sold_on)}`, amount: signed(r.gain), remove: () => deleteSales([r], false) })),
+  }))
+  const history: Group[] = p.points.length ? [{
+    key: 'n', title: 'Net worth chart', detail: `${p.points.length} ${p.points.length === 1 ? 'day' : 'days'} recorded`,
+    rows: [...p.points].reverse().map(x => ({ key: x.on_date, name: fullDay(x.on_date), amount: rupees(x.value), remove: () => deletePoint(x.on_date) })),
+  }] : []
+
+  const section = (title: string, sub: string, groups: Group[]) => <section className="card">
+    <h2>{title}</h2><p className="sub">{sub}</p>
+    {!groups.length && <p className="empty">Nothing here.</p>}
+    {groups.map(g => <div className="dataset" key={g.key}>
+      <div className="split" style={{ alignItems: 'center' }}>
+        <div><div className="name">{g.title}</div><div className="small">{g.detail}</div></div>
+        {g.remove && <DeleteButton label="Delete all" what={g.title} busy={busy} onDelete={() => void run(g.title, g.remove!)} />}
+      </div>
+      <details><summary>Show entries</summary>
+        <div className="scroll"><table><tbody>{g.rows.map(r => <tr key={r.key}>
+          <td>{r.name}</td><td className="r">{r.amount}</td>
+          <td className="r"><DeleteButton label="Delete" what={r.name} busy={busy} onDelete={() => void run(r.name, r.remove)} /></td>
+        </tr>)}</tbody></table></div>
+      </details>
+    </div>)}
+  </section>
+
+  return <div className="stack">
+    <div className="note warn"><span><b>Deleting cannot be undone here.</b> You can always upload the original statement again.</span></div>
+    {state && <p className={state.t} role="status">{state.msg}</p>}
+    {section('Holdings', 'Grouped by account. If a statement went into the wrong box, delete that group and upload it in the right one.', holdings)}
+    {section('Capital gains', 'Grouped by account and financial year.', sales)}
+    {section('Net worth history', 'Deleting holdings corrects today. Remove an earlier day here if it was recorded with wrong data.', history)}
+  </div>
+}

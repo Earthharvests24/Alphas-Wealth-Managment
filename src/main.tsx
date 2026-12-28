@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import type { Session } from '@supabase/supabase-js'
 import { asOf, day, fullDay, fyLabel, fyOf, loadPortfolio, supabase, type Portfolio } from './data'
 import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pages'
+import { ManagePage } from './manage'
 import './styles.css'
 
 const NAV: [string, string, ReactNode][] = [
@@ -14,6 +15,7 @@ const NAV: [string, string, ReactNode][] = [
   ['reports', 'Reports', <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />],
   ['opportunities', 'Opportunities', <><circle cx="12" cy="12" r="9" /><path d="M15 9l-2 5-5 2 2-5z" /></>],
   ['import', 'Import statements', <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />],
+  ['manage', 'Delete data', <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />],
 ]
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
@@ -22,6 +24,7 @@ const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, r
   'reports': { title: 'Reports', sub: 'Monthly, quarterly and yearly comparison of what you put in and what it became.', view: p => <Reports p={p} /> },
   'opportunities': { title: 'New opportunities', sub: 'Other ways to build wealth, with what each needs and what can go wrong.', view: p => <Opportunities p={p} /> },
   'import': { title: 'Import statements', sub: 'Files from ICICI Direct and Groww refresh the dashboard.', view: (p, reload) => <ImportPage p={p} reload={reload} /> },
+  'manage': { title: 'Delete data', sub: 'Remove a statement you uploaded by mistake, or single entries you do not need.', view: (p, reload) => <ManagePage p={p} reload={reload} /> },
 }
 
 const readRoute = () => location.hash.replace(/^#\/?/, '') || 'overview'
@@ -97,7 +100,7 @@ function Shell() {
           <div className="asof">As of {fullDay(date)} · {fyLabel(fyOf(date))}</div>
         </header>
         {error && <p className="error" role="alert">{error}</p>}
-        {empty && pageId !== 'import' && pageId !== 'opportunities'
+        {empty && !['import', 'manage', 'opportunities'].includes(pageId)
           ? <section className="card stack">
               <h2>No holdings yet</h2>
               <p>Import a statement to see your own numbers, or load the sample portfolio to look around first.</p>

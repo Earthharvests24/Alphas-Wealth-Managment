@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import {
-  asOf, capitalGains, day, fullDay, fyOf, LTCG_EXEMPTION, month, pct, rupees, short, signed, sum, supabase,
+  asOf, capitalGains, day, fullDay, fyLabel, fyOf, LTCG_EXEMPTION, month, pct, recordNoSales, rupees, short, signed, sum, supabase,
   type AssetClass, type Portfolio,
 } from './data'
-import { parseHoldings, parseSales } from './statements'
+import { parseHoldings, parseSales, type Covers } from './statements'
 
 const CLASSES: Record<AssetClass, { label: string; one: string; color: string }> = {
   mutual_fund: { label: 'Mutual funds', one: 'Mutual fund', color: '#1F4D43' },
@@ -283,7 +283,7 @@ export function CapitalGains({ p }: { p: Portfolio }) {
             <tr><td>Listed equity and equity funds, held 12 months or less</td><td className="r name">20%</td></tr>
             <tr><td>Same, held over 12 months, above ₹1.25 L</td><td className="r name">12.5%</td></tr>
           </tbody></table>
-          <p className="small">Plus 4% cess. Every sale here is treated as equity, so debt fund sales will be wrong. Confirm with your tax adviser before filing.</p>
+          <p className="small">Plus 4% cess. Covers equity only: debt fund and intraday sales are left out. Confirm with your tax adviser before filing.</p>
         </section>
       </aside>
     </div>
@@ -393,7 +393,7 @@ const SLOTS: Slot[] = [
 ]
 
 function ImportCard({ slot, reload }: { slot: Slot; reload: () => Promise<void> }) {
-  type Preview = { file: string; rows: object[]; skipped: number; total: number }
+  type Preview = { file: string; rows: object[]; skipped: number; total: number; otherTax: number; emptyFy: number | null }
   const [preview, setPreview] = useState<Preview | null>(null)
   const [state, setState] = useState<{ t: 'error' | 'ok'; msg: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -402,22 +402,39 @@ function ImportCard({ slot, reload }: { slot: Slot; reload: () => Promise<void> 
     if (!file) return
     setPreview(null); setState(null)
     try {
+      const guard = (covers: Covers) => {
+        if (covers && covers !== slot.cls) {
+          throw new Error(covers === 'mutual_fund' ? 'This is a mutual fund statement. Upload it in a mutual fund box instead.' : 'This is a stock statement. Upload it in a stock box instead.')
+        }
+      }
       if (slot.kind === 'holdings') {
         const r = await parseHoldings(file)
-        setPreview({ file: file.name, ...r, total: sum(r.rows, x => x.value) })
+        guard(r.covers)
+        setPreview({ file: file.name, rows: r.rows, skipped: r.skipped, total: sum(r.rows, x => x.value), otherTax: 0, emptyFy: null })
       } else {
         const r = await parseSales(file)
-        setPreview({ file: file.name, ...r, total: sum(r.rows, x => x.gain) })
+        guard(r.covers)
+        setPreview({ file: file.name, rows: r.rows, skipped: r.skipped, total: sum(r.rows, x => x.gain), otherTax: r.otherTax, emptyFy: r.emptyFy })
       }
     } catch (e) { setState({ t: 'error', msg: (e as Error).message }) }
   }
 
   async function save() {
     setBusy(true)
-    const { data, error } = await supabase!.rpc(slot.kind === 'holdings' ? 'import_holdings' : 'import_sales',
-      { p_account: slot.account, p_asset_class: slot.cls, p_file_name: preview!.file, p_rows: preview!.rows })
-    if (error) setState({ t: 'error', msg: error.message })
-    else { setPreview(null); setState({ t: 'ok', msg: `Saved ${data} rows.` }); await reload() }
+    const { file, rows, emptyFy } = preview!
+    try {
+      if (emptyFy != null) {
+        await recordNoSales(slot.account, slot.cls, emptyFy, file)
+        setState({ t: 'ok', msg: `Saved. No sales in ${fyLabel(emptyFy)}.` })
+      } else {
+        const { data, error } = await supabase!.rpc(slot.kind === 'holdings' ? 'import_holdings' : 'import_sales',
+          { p_account: slot.account, p_asset_class: slot.cls, p_file_name: file, p_rows: rows })
+        if (error) throw new Error(error.message)
+        setState({ t: 'ok', msg: `Saved ${data} rows.` })
+      }
+      setPreview(null)
+      await reload()
+    } catch (e) { setState({ t: 'error', msg: (e as Error).message }) }
     setBusy(false)
   }
 
@@ -427,9 +444,12 @@ function ImportCard({ slot, reload }: { slot: Slot; reload: () => Promise<void> 
       <h3>{slot.title}</h3>
       <label className="drop"><input type="file" accept=".csv,.xlsx,.xls,.tsv,.txt" aria-label={`${slot.account} ${slot.title}`} onChange={e => { void pick(e.target.files?.[0]); e.target.value = '' }} />
         <b style={{ color: 'var(--ink)' }}>Choose a file</b> (.xls, .xlsx or .csv)</label>
-      {preview && <div className="notes"><Note t={preview.skipped ? 'warn' : 'good'}>
-        Read {preview.rows.length} rows from {preview.file}. Total {slot.kind === 'holdings' ? 'value' : 'gain'}: {rupees(preview.total)}.
-        {preview.skipped > 0 && ` ${preview.skipped} rows could not be read and will be left out.`} Check this against your statement before saving.</Note>
+      {preview && <div className="notes"><Note t={preview.skipped || preview.otherTax ? 'warn' : 'good'}>
+        {preview.emptyFy != null
+          ? `This statement is valid and shows no sales in ${fyLabel(preview.emptyFy)}. Saving records that, and clears any sales saved for that year from this account.`
+          : `Read ${preview.rows.length} ${preview.rows.length === 1 ? 'row' : 'rows'} from ${preview.file}. Total ${slot.kind === 'holdings' ? 'value' : 'gain'}: ${rupees(preview.total)}. Check this against your statement before saving.`}
+        {preview.skipped > 0 && ` Rows that could not be read and will be left out: ${preview.skipped}.`}
+        {preview.otherTax > 0 && ` Debt fund or intraday sales left out, because they are taxed differently: ${preview.otherTax}.`}</Note>
         <div className="tabs"><button className="btn primary" disabled={busy} onClick={() => void save()}>Save to dashboard</button><button className="btn" disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div></div>}
       {state && <p className={state.t} role="status" style={{ marginTop: 12 }}>{state.msg}</p>}
       <p style={{ fontSize: 13, fontWeight: 600, marginTop: 16 }}>Where to find it</p>
@@ -444,7 +464,7 @@ export function ImportPage({ p, reload }: { p: Portfolio; reload: () => Promise<
   return (
     <div className="stack">
       <div className="row">{SLOTS.map(s => <ImportCard key={s.account + s.title} slot={s} reload={reload} />)}</div>
-      {mine.length > 0 && <section className="card"><h2>Past imports</h2><table style={{ marginTop: 10 }}><tbody>
+      {mine.length > 0 && <section className="card"><div className="split"><h2>Past imports</h2><a className="btn" href="#/manage">Delete uploaded data</a></div><table style={{ marginTop: 10 }}><tbody>
         {mine.map(i => <tr key={i.id}><td className="name">{i.source}</td><td>{fullDay(i.imported_on)}</td><td className="r">{i.row_count} rows</td></tr>)}</tbody></table></section>}
       <section className="card">
         <h2>How the import works</h2>

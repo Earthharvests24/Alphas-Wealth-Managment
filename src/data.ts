@@ -49,6 +49,60 @@ export async function loadPortfolio(): Promise<Portfolio> {
   return { holdings, sales, points, periods, policies, goals, reminders, stats: stats[0] ?? null, imports }
 }
 
+// ---------- Changes ----------
+// Row level security limits every one of these to the signed-in user's own rows.
+
+type Reply = { error: { message: string } | null }
+const check = ({ error }: Reply) => { if (error) throw new Error(error.message) }
+const utcToday = () => new Date().toISOString().slice(0, 10) // the date the database uses for imports
+const fyStart = (fy: number) => `${fy}-04-01`
+
+async function deleteSalesOfYear(account: string, cls: AssetClass, fy: number) {
+  check(await supabase!.from('sales').delete().eq('account', account).eq('asset_class', cls).gte('sold_on', fyStart(fy)).lt('sold_on', fyStart(fy + 1)))
+}
+
+export async function recordNoSales(account: string, cls: AssetClass, fy: number, file: string) {
+  check(await supabase!.rpc('clear_sample_data'))
+  await deleteSalesOfYear(account, cls, fy)
+  check(await supabase!.from('imports').insert({ source: `${account} capital gains`, file_name: file, row_count: 0 }))
+}
+
+/** Drops the matching entry from the import log, so the sidebar stops listing data that is gone. */
+async function forgetImport(source: string, rows: number) {
+  const { data, error } = await supabase!.from('imports').select('id').eq('source', source).eq('row_count', rows).order('id', { ascending: false }).limit(1)
+  check({ error })
+  if (data?.length) check(await supabase!.from('imports').delete().eq('id', data[0].id))
+}
+
+/** Restates today's net worth after holdings change. Earlier days keep what was recorded then. */
+async function restateToday() {
+  const left = (await loadPortfolio()).holdings
+  const on_date = utcToday()
+  check(left.length
+    ? await supabase!.from('net_worth_points').upsert({ on_date, value: sum(left, h => h.value), is_sample: left.every(h => h.is_sample) }, { onConflict: 'user_id,on_date' })
+    : await supabase!.from('net_worth_points').delete().eq('on_date', on_date))
+}
+
+export async function deleteHoldings(rows: Holding[], whole: boolean) {
+  const { account, asset_class } = rows[0]
+  const from = supabase!.from('holdings').delete()
+  check(await (whole ? from.eq('account', account).eq('asset_class', asset_class) : from.in('id', rows.map(r => r.id))))
+  if (whole) await forgetImport(`${account} holdings`, rows.length)
+  await restateToday()
+}
+
+export async function deleteSales(rows: Sale[], whole: boolean) {
+  const { account, asset_class, sold_on } = rows[0]
+  if (whole) {
+    await deleteSalesOfYear(account, asset_class, fyOf(sold_on))
+    await forgetImport(`${account} capital gains`, rows.length)
+  } else check(await supabase!.from('sales').delete().in('id', rows.map(r => r.id)))
+}
+
+export async function deletePoint(on_date: string) {
+  check(await supabase!.from('net_worth_points').delete().eq('on_date', on_date))
+}
+
 // ---------- Calculations ----------
 
 export const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((t, r) => t + f(r), 0)

@@ -3,7 +3,11 @@ import readXlsx from 'read-excel-file/browser'
 
 export type HoldingRow = { name: string; units: number | null; invested: number; value: number }
 export type SaleRow = { asset: string; bought_on: string | null; sold_on: string; gain: number; term: 'short' | 'long' }
-export type Parsed<T> = { rows: T[]; skipped: number }
+/** What the statement covers, judged by its name column ("Scheme Name" or "Stock Name"). */
+export type Covers = 'stock' | 'mutual_fund' | null
+export type Parsed<T> = { rows: T[]; skipped: number; covers: Covers }
+/** otherTax: debt fund and intraday sales, which equity tax rules do not fit. emptyFy: a valid year with no sales. */
+export type ParsedSales = Parsed<SaleRow> & { otherTax: number; emptyFy: number | null }
 
 type Cell = string | number | boolean | Date | null | undefined
 type Grid = Cell[][]
@@ -56,19 +60,28 @@ export function date(c: Cell): string | null {
 
 type Fields = Record<string, RegExp[]>
 
+type Cols = Record<string, number>
+function matchHeader(row: Cell[], fields: Fields, required: string[][]): Cols | null {
+  const heads = row.map(norm)
+  const cols: Cols = {}
+  for (const [field, patterns] of Object.entries(fields)) {
+    for (const p of patterns) {
+      const c = heads.findIndex(h => p.test(h))
+      if (c >= 0) { cols[field] = c; break }
+    }
+  }
+  return required.every(options => options.some(f => f in cols)) ? cols : null
+}
+
+const coversOf = (heading: Cell): Covers =>
+  /^(scheme|fund)/.test(norm(heading)) ? 'mutual_fund' : /^(stock|company|scrip)/.test(norm(heading)) ? 'stock' : null
+
 /** Statements open with account details, so look for the first row that holds every required heading. */
 function findTable(grids: Grid[], fields: Fields, required: string[][]) {
   for (const grid of grids) {
     for (let i = 0; i < Math.min(grid.length, 60); i++) {
-      const heads = grid[i].map(norm)
-      const cols: Record<string, number> = {}
-      for (const [field, patterns] of Object.entries(fields)) {
-        for (const p of patterns) {
-          const c = heads.findIndex(h => p.test(h))
-          if (c >= 0) { cols[field] = c; break }
-        }
-      }
-      if (required.every(options => options.some(f => f in cols))) return { cols, body: grid.slice(i + 1) }
+      const cols = matchHeader(grid[i], fields, required)
+      if (cols) return { cols, body: grid.slice(i + 1), covers: coversOf(grid[i][cols.name]) }
     }
   }
   return null
@@ -86,7 +99,7 @@ export async function parseHoldings(file: File): Promise<Parsed<HoldingRow>> {
     value: [/^(current|closing|market|present)( market)? value$/, /^value at (market|current|closing) price$/, /^value$/],
   }, [['name'], ['value', 'price'], ['invested', 'avg']])
   if (!table) throw new Error('No holdings table found. The file needs columns for name, invested or average cost, and current value.')
-  const { cols, body } = table
+  const { cols, body, covers } = table
   const rows: HoldingRow[] = []
   let skipped = 0
   for (const r of body) {
@@ -101,34 +114,54 @@ export async function parseHoldings(file: File): Promise<Parsed<HoldingRow>> {
     rows.push({ name, units, invested, value })
   }
   if (!rows.length) throw new Error('The table was found, but no rows could be read.')
-  return { rows, skipped }
+  return { rows, skipped, covers }
 }
 
-export async function parseSales(file: File): Promise<Parsed<SaleRow>> {
-  const table = findTable(await readGrids(file), {
-    asset: [/^(stock|scheme|fund|company|security|scrip) ?name$/, /^(stock|scheme|fund|company|security|scrip|symbol|name)$/, /^stock symbol$/],
-    bought: [/^(buy|purchase|purchased|acquisition) date$/, /^date of (purchase|acquisition)$/],
-    sold: [/^(sell|sale|sold|redeem|redemption) date$/, /^date of (sale|redemption|transfer)$/],
-    gain: [/^(realised|realized) (p l|profit|gain|pnl)/, /^(profit|gain)( or)? loss$/, /^(p l|pnl|gain|profit|capital gain)$/],
-    st: [/^(short term|stcg)\b/],
-    lt: [/^(long term|ltcg)\b/],
-  }, [['asset'], ['sold'], ['gain', 'st', 'lt']])
-  if (!table) throw new Error('No sales table found. The file needs columns for name, sell date, and gain or profit.')
-  const { cols, body } = table
+const SALE_FIELDS: Fields = {
+  asset: [/^(stock|scheme|fund|company|security|scrip) ?name$/, /^(stock|scheme|fund|company|security|scrip|symbol|name)$/, /^stock symbol$/],
+  bought: [/^(buy|purchase|purchased|acquisition) date$/, /^date of (purchase|acquisition)$/],
+  sold: [/^(sell|sale|sold|redeem|redemption) date$/, /^date of (sale|redemption|transfer)$/],
+  gain: [/^(realised|realized) (p l|profit|gain|pnl)/, /^(profit|gain)( or)? loss$/, /^(p l|pnl|gain|profit|capital gain)$/],
+  st: [/^(short term|stcg)\b/],
+  lt: [/^(long term|ltcg)\b/],
+}
+
+/** A statement can hold several titled sections, each with its own headings, and any of them can be empty. */
+export async function parseSales(file: File): Promise<ParsedSales> {
   const rows: SaleRow[] = []
-  let skipped = 0
-  for (const r of body) {
-    const asset = text(r[cols.asset])
-    if (!asset || isTotal(asset)) continue
-    const sold_on = date(r[cols.sold]), bought_on = date(r[cols.bought])
-    const st = num(r[cols.st]), lt = num(r[cols.lt])
-    const gain = num(r[cols.gain]) ?? (st != null || lt != null ? (st ?? 0) + (lt ?? 0) : null)
-    const term = lt ? 'long' : st ? 'short' : sold_on && bought_on ? (heldOverAYear(bought_on, sold_on) ? 'long' : 'short') : null
-    if (!sold_on || gain == null || !term) { skipped++; continue }
-    rows.push({ asset, bought_on, sold_on, gain, term })
+  let skipped = 0, otherTax = 0, found = false
+  let covers: Covers = null, emptyFy: number | null = null
+  for (const grid of await readGrids(file)) {
+    let cols: Cols | null = null
+    let section = ''
+    for (const r of grid) {
+      const filled = r.filter(c => text(c))
+      if (!filled.length) continue
+      const header = matchHeader(r, SALE_FIELDS, [['asset'], ['sold'], ['gain', 'st', 'lt']])
+      if (header) { cols = header; found = true; covers ??= coversOf(r[header.asset]); continue }
+      if (filled.length === 1) {
+        section = text(filled[0])
+        const fy = section.match(/\b(?:FY|financial year)\D{0,3}(\d{4})/i)
+        if (fy) emptyFy ??= Number(fy[1])
+        continue
+      }
+      if (!cols) continue
+      const asset = text(r[cols.asset])
+      if (!asset || isTotal(asset)) continue
+      const sold_on = date(r[cols.sold]), bought_on = date(r[cols.bought])
+      const st = num(r[cols.st]), lt = num(r[cols.lt])
+      const gain = num(r[cols.gain]) ?? (st != null || lt != null ? (st ?? 0) + (lt ?? 0) : null)
+      const term = lt ? 'long' : st ? 'short' : sold_on && bought_on ? (heldOverAYear(bought_on, sold_on) ? 'long' : 'short') : null
+      if (!sold_on || gain == null || !term) { skipped++; continue }
+      if (/\bdebt\b|intraday|speculat/i.test(section)) { otherTax++; continue }
+      rows.push({ asset, bought_on, sold_on, gain, term })
+    }
   }
-  if (!rows.length) throw new Error('The table was found, but no rows could be read.')
-  return { rows, skipped }
+  if (!found) throw new Error('No sales table found. The file needs columns for name, sell date, and gain or profit.')
+  if (!rows.length && skipped) throw new Error('The table was found, but no rows could be read.')
+  if (!rows.length && otherTax) throw new Error('This file only has debt fund or intraday sales, which are not supported yet.')
+  if (!rows.length && emptyFy == null) throw new Error('This statement lists no sales, so there is nothing to import.')
+  return { rows, skipped, covers, otherTax, emptyFy: rows.length ? null : emptyFy }
 }
 
 export function heldOverAYear(bought: string, sold: string) {
