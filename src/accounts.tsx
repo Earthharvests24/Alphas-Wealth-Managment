@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  advanceText, advanceYears, coverText, deleteHoldings, deletePolicies, documentLink, DUE_WORDS, fullDay, healthCover, lifeCover, listDocuments, localToday, month, parseDue, pct, policyValue, rupees, saveDocument, savePolicy, savePpf, short, sum,
-  type Holding, type Policy, type PolicyKind, type Portfolio,
+  advanceText, advanceYears, coverText, guessAdvance, deleteHoldings, deletePolicies, documentLink, DUE_WORDS, fullDay, healthCover, lifeCover, listDocuments, localToday, month, parseDue, pct, policyValue, rupees, saveDocument, savePolicy, savePpf, short, sum,
+  type Advance, type Holding, type Policy, type PolicyKind, type Portfolio,
 } from './data'
 import { DeleteButton } from './manage'
 import { NeedsPassword, readPolicyPdf, type Found } from './policyPdf'
@@ -177,6 +177,14 @@ export function InsurancePage({ p, reload }: Props) {
   useEffect(() => { let live = true; listDocuments().then(d => { if (live) setDocs(d) }, () => {}); return () => { live = false } }, [p])
 
   const due = got?.due ?? parseDue(e?.due_note ?? null)
+  const [next, setNext] = useState({ word: 'Renews', date: '' })
+  useEffect(() => { setNext({ word: due?.word ?? 'Renews', date: due?.date ?? '' }) }, [ed.version]) // the form was refilled
+  const guess = years === 1 ? guessAdvance(next.word, next.date, typed ?? 0) : null
+
+  const split = (x: Policy, a: Advance) => void ed.run(async () => {
+    const w = policyValue(p, x.id)
+    await savePolicy(x.id, { name: x.name, kind: x.kind, cover: x.cover, health_cover: x.health_cover, annual_premium: a.total / a.years, advance: a, due_note: x.due_note }, w ? { value: w.value, invested: w.invested } : null)
+  }, `${x.name} now counts ${rupees(a.total / a.years)} a year for ${advanceYears(a).join(', ')}.`)
 
   async function readPdf(file: File, password?: string) {
     if (file.size > 15 * 1024 * 1024) { setPdf({ file, state: 'error', msg: 'This PDF is over 15 MB. Save a smaller copy and try again.' }); return }
@@ -239,6 +247,7 @@ export function InsurancePage({ p, reload }: Props) {
         {!p.policies.length && <p className="empty">Nothing added yet. Use the form to add your first policy.</p>}
         {p.policies.map(x => {
           const d = parseDue(x.due_note)
+          const g = d && !x.advance && !x.is_sample ? guessAdvance(d.word, d.date, x.annual_premium) : null
           return <div className="dataset" key={x.id}>
             <div className="split" style={{ alignItems: 'center' }}>
               <div><div className="name">{x.name} · {coverText(x)} cover</div>
@@ -248,6 +257,9 @@ export function InsurancePage({ p, reload }: Props) {
               {x.is_sample ? <span className="pill">Sample</span> : <span className="tabs">{docs.has(x.id) && <button className="btn" aria-label={`View PDF: ${x.name}`} onClick={() => void view(x.id)}>PDF</button>}<button className="btn" disabled={ed.busy} aria-label={`Edit: ${x.name}`} onClick={() => edit(x)}>Edit</button>
                 <DeleteButton label="Delete" what={x.name} busy={ed.busy} onDelete={() => void ed.run(() => deletePolicies([x]), `Deleted ${x.name}.`)} /></span>}
             </div>
+            {g && <div className="note warn" style={{ marginTop: 12 }}><div><b>Did {rupees(g.total)} pay for {g.years} years?</b>
+              <p>The next payment is only due {fullDay(d!.date)}, but {rupees(g.total)} is being counted every year. Split equally, it is {rupees(g.total / g.years)} a year for {advanceYears(g).join(', ')}.</p>
+              <button className="btn primary" style={{ marginTop: 10 }} disabled={ed.busy} onClick={() => split(x, g)}>Yes, split over {g.years} years</button></div></div>}
           </div>
         })}
       </section>
@@ -270,8 +282,10 @@ export function InsurancePage({ p, reload }: Props) {
           <Money label="Current value (optional)" name="worth" initial={got?.worth ?? worth?.value} hint="Surrender value or ULIP fund value today. Counts in your net worth." />
           <Money label="Premiums paid so far (optional)" name="paid" initial={got?.paid ?? (worth && worth.invested !== worth.value ? worth.invested : null)} hint="Used to work out your gain. Leave empty if unsure." />
         </>}
-        <Field label="Next date is when it"><select name="word" defaultValue={due?.word ?? 'Renews'}>{DUE_WORDS.map(w => <option key={w} value={w}>{w === 'Premium due' ? 'Has a premium due' : w}</option>)}</select></Field>
-        <Field label="Next date (optional)" hint={years > 1 ? `The date of the next payment, usually in ${from + years}` : 'Shows under Coming up on the overview'}><input name="date" type="date" defaultValue={due?.date ?? ''} /></Field>
+        <Field label="Next date is when it"><select name="word" value={next.word} onChange={x => { const word = x.target.value; setNext(n => ({ ...n, word })) }}>{DUE_WORDS.map(w => <option key={w} value={w}>{w === 'Premium due' ? 'Has a premium due' : w}</option>)}</select></Field>
+        <Field label="Next date (optional)" hint={years > 1 ? `The date of the next payment, usually in ${from + years}` : 'Shows under Coming up on the overview'}><input name="date" type="date" value={next.date} onChange={x => { const date = x.target.value; setNext(n => ({ ...n, date })) }} /></Field>
+        {guess && <div className="note warn"><div><b>Did {rupees(guess.total)} pay for {guess.years} years?</b><p>The next payment is more than a year away. Split equally, it is {rupees(guess.total / guess.years)} a year for {advanceYears(guess).join(', ')}.</p>
+          <button type="button" className="btn" style={{ marginTop: 10 }} onClick={() => { setYears(guess.years); setFrom(guess.from) }}>Split over {guess.years} years</button></div></div>}
         <Message s={ed.status} />
         <Buttons busy={ed.busy} editing={!!e} add="Add policy" cancel={() => edit(null)} />
       </form>

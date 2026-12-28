@@ -232,6 +232,17 @@ export const fyOf = (iso: string) => { const [y, m] = iso.split('-').map(Number)
 export const dueDay = (iso: string) => (Date.parse(iso) - Date.now() > 300 * 864e5 ? fullDay(iso) : day(iso))
 export const localToday = () => new Date().toLocaleDateString('en-CA')
 
+/**
+ * A payment due more than a year away means the last one covered several years. Counting back from the due date in
+ * whole years to the last anniversary gives how many. Null when the premium looks yearly.
+ */
+export function guessAdvance(word: string, date: string, total: number): Advance | null {
+  const today = localToday()
+  if (word === 'Matures' || !date || !(total > 0)) return null
+  let years = 0
+  while (`${+date.slice(0, 4) - years}${date.slice(4)}` > today) years++
+  return years >= 2 && years <= 5 ? { total, years, from: +date.slice(0, 4) - years } : null
+}
 export const DUE_WORDS = ['Renews', 'Premium due', 'Matures'] as const
 /** A policy's next date is kept as a readable note, such as "Renews Mar 12, 2027". */
 export function parseDue(note: string | null): { word: string; date: string } | null {
