@@ -87,6 +87,13 @@ function Shell() {
     setBusy(false)
   }
 
+  async function logOut() {
+    setBusy(true)
+    // This device only: signing out everywhere would also end the session on the phone.
+    const { error } = await supabase!.auth.signOut({ scope: 'local' })
+    if (error) { setError('Could not log out. Check your internet connection and try again.'); setBusy(false) }
+  }
+
   return (
     <div className="app">
       <nav aria-label="Main">
@@ -103,12 +110,14 @@ function Shell() {
           {sample && <p>Sample data. Your first import or entry replaces it.</p>}
         </div>
         {sample && <button className="link" disabled={busy} onClick={() => void run('clear_sample_data')}>Clear sample data</button>}
-        <button className="link" onClick={() => void supabase!.auth.signOut()}>Sign out</button>
       </nav>
       <main>
         <header>
           <div><h1>{(home ?? item)?.name ?? page.title}</h1><p>{home ? propertyLine(propertyOf(home)!) : item ? [item.code, item.account, item.units != null && `${item.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${cls === 'stock' ? 'shares' : 'units'}`].filter(Boolean).join(' · ') : page.sub}</p></div>
-          <div className="asof">As of {fullDay(date)} · {fyLabel(fyOf(date))}</div>
+          <div className="corner">
+            <div className="asof">As of {fullDay(date)} · {fyLabel(fyOf(date))}</div>
+            <button className="btn logout" disabled={busy} onClick={() => void logOut()}><Icon name="logout" />Log out</button>
+          </div>
         </header>
         {error && <p className="error" role="alert">{error}</p>}
         {empty && !['import', 'manage', 'opportunities', 'ppf', 'property', 'bank', 'fixed-deposits', 'insurance', 'equity', 'mutual-funds'].includes(pageId)

@@ -212,3 +212,6 @@ aside .note{flex-direction:column;gap:4px}aside .note b.k{flex:none}
 @keyframes climb{to{transform:translate(-40px,14px)}}
 @keyframes ride{0%{transform:translateY(0.00px)}22.5%{transform:translateY(-3.85px)}40%{transform:translateY(1.60px)}65%{transform:translateY(-2.90px)}77.5%{transform:translateY(1.85px)}100%{transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.brand path,.brand circle{animation:none}}
+.corner{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.logout{display:inline-flex;align-items:center;gap:8px;min-height:42px}
+@media(max-width:760px){.corner{gap:8px;flex-wrap:nowrap}.asof{padding:11px 12px;font-size:13px}.logout{padding:0 12px;font-size:13px;white-space:nowrap}}

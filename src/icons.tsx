@@ -17,7 +17,7 @@ export const NAV: [string, string, ReactNode][] = [
 ]
 
 export const Icon = ({ name, size = 18 }: { name: string; size?: number }) =>
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{NAV.find(n => n[0] === name)?.[2]}</svg>
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{name === 'logout' ? <path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 8l4 4-4 4M19 12H9" /> : NAV.find(n => n[0] === name)?.[2]}</svg>
 
 /** The name, with a line that keeps climbing. Its pattern repeats every 40 across and 14 up, so the loop has no seam. */
 export const Brand = () => <div className="brand">ALPHAS
