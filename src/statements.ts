@@ -8,12 +8,25 @@ export type Parsed<T> = { rows: T[]; skipped: number }
 type Cell = string | number | boolean | Date | null | undefined
 type Grid = Cell[][]
 
+/** Brokers often name text or web-page tables ".xls", so go by what the file holds, not its name. */
 async function readGrids(file: File): Promise<Grid[]> {
-  if (/\.csv$/i.test(file.name)) return [Papa.parse<string[]>(await file.text(), { skipEmptyLines: true }).data]
-  if (/\.xlsx$/i.test(file.name)) {
-    return (await readXlsx(file)).map(s => s.data as Grid)
+  const buf = await file.arrayBuffer()
+  const head = new Uint8Array(buf.slice(0, 4))
+  const starts = (...bytes: number[]) => bytes.every((v, i) => head[i] === v)
+  if (starts(0x50, 0x4b)) return (await readXlsx(file)).map(s => s.data as Grid)
+  if (starts(0xd0, 0xcf, 0x11, 0xe0)) {
+    throw new Error('This is an older Excel file, or one with a password. Open it in Excel, save it as .xlsx without a password, then choose that file.')
   }
-  throw new Error('Use a .csv or .xlsx file. If you have .xls or PDF, open it and save it as .xlsx or CSV first.')
+  if (starts(0x25, 0x50, 0x44, 0x46)) throw new Error('This is a PDF. Download the Excel or CSV version of this report instead.')
+
+  const encoding = starts(0xff, 0xfe) ? 'utf-16le' : starts(0xfe, 0xff) ? 'utf-16be' : 'utf-8'
+  const content = new TextDecoder(encoding).decode(buf)
+  if (/<table[\s>]/i.test(content)) {
+    const doc = new DOMParser().parseFromString(content, 'text/html')
+    return [...doc.querySelectorAll('table')].map(t => [...t.rows].map(r => [...r.cells].map(c => c.textContent)))
+  }
+  const delimiter = content.includes('\t') ? '\t' : ''
+  return [Papa.parse<string[]>(content, { skipEmptyLines: true, delimiter }).data]
 }
 
 const text = (c: Cell) => (c == null ? '' : String(c).trim())

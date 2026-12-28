@@ -384,7 +384,7 @@ type Slot = { account: string; kind: 'holdings' | 'sales'; cls: 'stock' | 'mutua
 const READS_H = 'Name, quantity, average cost or invested amount, and current value.'
 const READS_S = 'Name, buy and sell dates, gain or loss, short or long term.'
 const SLOTS: Slot[] = [
-  { account: 'ICICI Direct', kind: 'holdings', cls: 'stock', title: 'Stock holdings', reads: READS_H, steps: ['Log in and open Portfolio, then Stocks.', 'Choose Download and pick the Summary report.', 'Save it as Excel (.xlsx) or CSV.'] },
+  { account: 'ICICI Direct', kind: 'holdings', cls: 'stock', title: 'Stock holdings', reads: READS_H, steps: ['Log in and open Portfolio, then Stocks.', 'Choose Download and pick the Summary report.', 'Upload the .xls file as it is.'] },
   { account: 'ICICI Direct', kind: 'sales', cls: 'stock', title: 'Capital gains, stocks', reads: READS_S, steps: ['Open Portfolio and Statements, then Capital Gain.', 'Choose Equity and pick the financial year.', 'View trade wise, and download.'] },
   { account: 'Groww', kind: 'holdings', cls: 'stock', title: 'Stock holdings', reads: READS_H, steps: ['Open your profile, then Reports.', 'Under Holdings, choose the Stocks holding statement and Download.'] },
   { account: 'Groww', kind: 'holdings', cls: 'mutual_fund', title: 'Mutual fund holdings', reads: READS_H, steps: ['Open your profile, then Reports.', 'Download your mutual fund holdings.'] },
@@ -425,8 +425,8 @@ function ImportCard({ slot, reload }: { slot: Slot; reload: () => Promise<void> 
     <section className="card" style={{ flex: '1 1 320px', padding: 22 }}>
       <div className="small" style={{ fontWeight: 600, letterSpacing: 1.5 }}>{slot.account.toUpperCase()}</div>
       <h3>{slot.title}</h3>
-      <label className="drop"><input type="file" accept=".csv,.xlsx" aria-label={`${slot.account} ${slot.title}`} onChange={e => { void pick(e.target.files?.[0]); e.target.value = '' }} />
-        <b style={{ color: 'var(--ink)' }}>Choose a file</b> (.xlsx or .csv)</label>
+      <label className="drop"><input type="file" accept=".csv,.xlsx,.xls,.tsv,.txt" aria-label={`${slot.account} ${slot.title}`} onChange={e => { void pick(e.target.files?.[0]); e.target.value = '' }} />
+        <b style={{ color: 'var(--ink)' }}>Choose a file</b> (.xls, .xlsx or .csv)</label>
       {preview && <div className="notes"><Note t={preview.skipped ? 'warn' : 'good'}>
         Read {preview.rows.length} rows from {preview.file}. Total {slot.kind === 'holdings' ? 'value' : 'gain'}: {rupees(preview.total)}.
         {preview.skipped > 0 && ` ${preview.skipped} rows could not be read and will be left out.`} Check this against your statement before saving.</Note>
@@ -450,7 +450,7 @@ export function ImportPage({ p, reload }: { p: Portfolio; reload: () => Promise<
         <h2>How the import works</h2>
         <div className="row" style={{ gap: 12, marginTop: 14 }}>{[
           ['Download', 'Get the files above from ICICI Direct and Groww.'],
-          ['Tidy up', 'Save as .xlsx or CSV. You can delete PAN and phone numbers.'],
+          ['Tidy up', 'Use the Excel or CSV version, not PDF. Remove any password first.'],
           ['Choose the file', 'It is read in your browser. Only the rows are saved, not the file.'],
           ['Check the preview', 'Compare the row count and total with your statement.'],
           ['Save', 'New holdings replace that account\'s old ones. Repeat monthly, or after you sell.'],
