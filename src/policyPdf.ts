@@ -1,9 +1,11 @@
 import type { PolicyKind } from './data'
+import { scanLines, type Watch } from './ocr'
 
 /** Reads an insurance policy PDF in the browser and picks out what the policy form asks for. */
 
 type Cell = { text: string; x0: number; x1: number }
-type Line = Cell[]
+export type Line = Cell[]
+export type Bit = { text: string; x: number; y: number; w: number; h: number }
 export type Found = {
   kind: PolicyKind | null; name: string | null; cover: number | null; health: number | null; premium: number | null
   worth: number | null; paid: number | null; due: { word: 'Renews' | 'Premium due' | 'Matures'; date: string } | null
@@ -17,40 +19,58 @@ export class NeedsPassword extends Error {
 
 const MAX_PAGES = 15 // the schedule is at the front; the rest is policy wording
 
-export async function readLines(file: File, password?: string): Promise<Line[]> {
+/** Groups pieces of text into lines, and each line into cells where there is a wide gap. */
+export function toLines(pieces: Bit[]): Line[] {
+  const rows: Bit[][] = []
+  for (const b of [...pieces].sort((a, c) => c.y - a.y || a.x - c.x)) {
+    const row = rows.at(-1)
+    if (row && Math.abs(row[0].y - b.y) < b.h * 0.5) row.push(b); else rows.push([b])
+  }
+  return rows.map(row => {
+    const line: Line = []
+    for (const b of row.sort((a, c) => a.x - c.x)) {
+      const last = line.at(-1)
+      const gap = last ? b.x - last.x1 : 0
+      if (last && gap < b.h * 0.9) { last.text += (gap > b.h * 0.12 && !/\s$/.test(last.text) ? ' ' : '') + b.text; last.x1 = Math.max(last.x1, b.x + b.w) }
+      else line.push({ text: b.text, x0: b.x, x1: b.x + b.w })
+    }
+    return line.map(c => ({ ...c, text: c.text.replace(/\s+/g, ' ').trim() }))
+  })
+}
+
+/**
+ * Reads the text in a PDF. When there is hardly any, or `enough` finds nothing useful in it, the pages are read as
+ * pictures instead, stopping as soon as `enough` is satisfied.
+ */
+export async function readLines(file: File, password: string | undefined, enough: (lines: Line[], page: number, of: number) => boolean, maxScan: number, watch?: Watch): Promise<{ lines: Line[]; scanned: boolean }> {
   const [pdfjs, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')])
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default
-  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), password })
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), password, wasmUrl: '/ocr/pdf/' })
+  let opened = false
   try {
     const pdf = await task.promise
-    const lines: Line[] = []
-    for (let n = 1; n <= Math.min(pdf.numPages, MAX_PAGES); n++) {
+    opened = true
+    const lines: Line[] = [], pages = Math.min(pdf.numPages, MAX_PAGES)
+    for (let n = 1; n <= pages; n++) {
       const content = await (await pdf.getPage(n)).getTextContent()
-      const bits = content.items.flatMap(i => 'str' in i && i.str.trim()
-        ? [{ text: i.str, x: i.transform[4] as number, y: i.transform[5] as number, w: i.width, h: Math.abs(i.transform[3] as number) || i.height || 10 }] : [])
-        .sort((a, b) => b.y - a.y || a.x - b.x)
-      const rows: (typeof bits)[] = []
-      for (const b of bits) {
-        const row = rows.at(-1)
-        if (row && Math.abs(row[0].y - b.y) < b.h * 0.5) row.push(b); else rows.push([b])
-      }
-      for (const row of rows) {
-        const line: Line = []
-        for (const b of row.sort((a, c) => a.x - c.x)) {
-          const last = line.at(-1)
-          const gap = last ? b.x - last.x1 : 0
-          if (last && gap < b.h * 0.9) { last.text += (gap > b.h * 0.12 && !/\s$/.test(last.text) ? ' ' : '') + b.text; last.x1 = Math.max(last.x1, b.x + b.w) }
-          else line.push({ text: b.text, x0: b.x, x1: b.x + b.w })
-        }
-        lines.push(line.map(c => ({ ...c, text: c.text.replace(/\s+/g, ' ').trim() })))
-      }
+      lines.push(...toLines(content.items.flatMap(i => 'str' in i && i.str.trim()
+        ? [{ text: i.str, x: i.transform[4] as number, y: i.transform[5] as number, w: i.width, h: Math.abs(i.transform[3] as number) || i.height || 10 }] : [])))
     }
-    return lines
+    // A scan can still carry a little text, such as a digital signature on each page.
+    const thin = lines.flat().reduce((n, c) => n + c.text.length, 0) < 200 * pages
+    if (enough(lines, pages, pages) || (!thin && lines.length > 5 * pages && !garbled(lines))) return { lines, scanned: false }
+    const seen = await scanLines(pdf, maxScan, enough, watch)
+    return seen.length ? { lines: seen, scanned: true } : { lines, scanned: false }
   } catch (e) {
     const err = e as { name?: string; code?: number }
     if (err.name === 'PasswordException') throw new NeedsPassword(err.code === 2)
-    throw new Error('This file could not be opened as a PDF.')
+    throw new Error(opened ? 'This file could not be read. Check your connection and try again, or type the details.' : 'This file could not be opened as a PDF.')
   } finally { void task.destroy() }
+}
+/** Old Indian-language fonts store letters as unrelated symbols, so the text is useless although it looks fine on the page. */
+const garbled = (lines: Line[]) => {
+  const text = lines.flat().map(c => c.text).join(' ')
+  return (text.match(/\b(the|of|and|to|date|name|no|amount|policy)\b|[\u0900-\u097F]{2,}/gi)?.length ?? 0) < text.length / 400
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
@@ -179,8 +199,9 @@ export function extract(lines: Line[], today: string): Found {
   return { kind, name, cover, health, premium, worth, paid, due: due ? { word: due.word, date: due.hit.value } : null, sources }
 }
 
-/** Returns null when the PDF holds no text, which means it is a scan or a photo. */
-export async function readPolicyPdf(file: File, today: string, password?: string): Promise<Found | null> {
-  const lines = await readLines(file, password)
+/** Returns null when nothing could be read, even after looking at the pages as pictures. */
+export async function readPolicyPdf(file: File, today: string, password?: string, watch?: Watch): Promise<Found | null> {
+  const enough = (lines: Line[]) => { const f = extract(lines, today); return !!(f.kind && f.cover && f.premium != null && f.due) }
+  const { lines } = await readLines(file, password, enough, 8, watch)
   return lines.flat().reduce((n, c) => n + c.text.length, 0) < 80 ? null : extract(lines, today)
 }

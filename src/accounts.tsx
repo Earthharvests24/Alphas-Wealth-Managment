@@ -4,6 +4,7 @@ import {
   type Advance, type Holding, type Policy, type PolicyKind, type Portfolio,
 } from './data'
 import { DeleteButton } from './manage'
+import { asPdf } from './ocr'
 import { NeedsPassword, readPolicyPdf, type Found } from './policyPdf'
 import { num } from './statements'
 
@@ -133,20 +134,20 @@ const KINDS = [['life', 'Life insurance, term'], ['endowment', 'Life insurance, 
 
 type Pdf = { file: File; state: 'reading' | 'locked' | 'error' | 'ready'; msg?: string; found?: Found | null }
 
-function PdfBox({ pdf, replacing, busy, onRead, onClear }: { pdf: Pdf | null; replacing: boolean; busy: boolean; onRead: (f: File, password?: string) => Promise<void>; onClear: () => void }) {
+function PdfBox({ pdf, replacing, busy, onRead, onClear }: { pdf: Pdf | null; replacing: boolean; busy: boolean; onRead: (files: File[], password?: string) => Promise<void>; onClear: () => void }) {
   const found = pdf?.found
   const missing = found && [[found.kind, 'type'], [found.name, 'name'], [found.cover, 'cover'], [found.premium, 'premium'], [found.due, 'next date']].filter(x => x[0] == null).map(x => x[1])
   return <div className="pdf">
-    <label className="drop"><input type="file" accept=".pdf,application/pdf" aria-label="Policy PDF" disabled={busy || pdf?.state === 'reading'} onChange={e => { const f = e.target.files?.[0]; if (f) void onRead(f); e.target.value = '' }} />
-      <b style={{ color: 'var(--ink)' }}>{replacing ? 'Replace the policy PDF' : 'Upload the policy PDF'}</b><br />It fills in the form below</label>
+    <label className="drop"><input type="file" multiple accept=".pdf,application/pdf,image/*" aria-label="Policy PDF" disabled={busy || pdf?.state === 'reading'} onChange={e => { const files = [...e.target.files ?? []]; e.target.value = ''; if (files.length) void onRead(files) }} />
+      <b style={{ color: 'var(--ink)' }}>{replacing ? 'Replace the policy PDF' : 'Upload the policy PDF'}</b><br />PDF, scan or photos. It fills in the form below</label>
     {pdf && <div className={`note ${pdf.state === 'error' || pdf.state === 'locked' || (pdf.state === 'ready' && !found) ? 'warn' : 'good'}`} role="status"><div>
       <b>{pdf.file.name}</b>
-      {pdf.state === 'reading' && <p>Reading…</p>}
+      {pdf.state === 'reading' && <p>{pdf.msg ?? 'Reading…'}</p>}
       {pdf.state === 'error' && <p>{pdf.msg}</p>}
-      {pdf.state === 'locked' && <form className="unlock" onSubmit={e => { e.preventDefault(); void onRead(pdf.file, String(new FormData(e.currentTarget).get('pdfpass'))) }}>
+      {pdf.state === 'locked' && <form className="unlock" onSubmit={e => { e.preventDefault(); void onRead([pdf.file], String(new FormData(e.currentTarget).get('pdfpass'))) }}>
         <p>{pdf.msg} Insurers often use your date of birth or PAN. It is only used to read the file and is not saved.</p>
         <input name="pdfpass" type="password" required autoComplete="off" aria-label="PDF password" /><button className="btn">Open</button></form>}
-      {pdf.state === 'ready' && !found && <p>This PDF is a scan or photo, so it cannot be read. Type the details below, and the PDF will still be kept with the policy.</p>}
+      {pdf.state === 'ready' && !found && <p>The text could not be made out. Try a straight, well-lit photo of the page that lists the cover and premium. The PDF can still be kept, and the details typed below.</p>}
       {pdf.state === 'ready' && found && <>
         <p>{found.sources.length ? 'Check these against the policy, then save.' : 'No policy details were recognised.'}</p>
         <ul>{found.sources.map(s => <li key={s.field}><b>{s.field}</b> from “{s.text}”</li>)}</ul>
@@ -168,7 +169,7 @@ export function InsurancePage({ p, reload }: Props) {
   const paidAhead = p.policies.reduce((s, x) => s + (x.advance ? x.annual_premium * advanceYears(x.advance).filter(y => y > thisYear).length : 0), 0)
   const worth = e && policyValue(p, e.id)
   const values = p.policies.flatMap(x => policyValue(p, x.id) ?? [])
-  const edit = (x: Policy | null) => { setKind(x?.kind ?? 'life'); startPremium(x); setPdf(null); ed.open(x) }
+  const edit = (x: Policy | null) => { reading.current++; setKind(x?.kind ?? 'life'); startPremium(x); setPdf(null); ed.open(x) }
   function startPremium(x: Policy | null) { setYears(x?.advance?.years ?? 1); setFrom(x?.advance?.from ?? thisYear); setTyped(x ? x.advance?.total ?? x.annual_premium : null) }
   const [pdf, setPdf] = useState<Pdf | null>(null)
   const got = pdf?.found
@@ -186,15 +187,22 @@ export function InsurancePage({ p, reload }: Props) {
     await savePolicy(x.id, { name: x.name, kind: x.kind, cover: x.cover, health_cover: x.health_cover, annual_premium: a.total / a.years, advance: a, due_note: x.due_note }, w ? { value: w.value, invested: w.invested } : null)
   }, `${x.name} now counts ${rupees(a.total / a.years)} a year for ${advanceYears(a).join(', ')}.`)
 
-  async function readPdf(file: File, password?: string) {
-    if (file.size > 15 * 1024 * 1024) { setPdf({ file, state: 'error', msg: 'This PDF is over 15 MB. Save a smaller copy and try again.' }); return }
-    setPdf({ file, state: 'reading' })
+  const reading = useRef(0) // removing the file, or picking another, stops the one before
+  useEffect(() => () => { reading.current++ }, [])
+  async function readPdf(files: File[], password?: string) {
+    const mine = ++reading.current, live = () => reading.current === mine
+    const show = (x: Pdf) => { if (live()) setPdf(x) }
+    let file = files[0]
+    show({ file, state: 'reading' })
+    try { file = await asPdf(files) } catch (err) { show({ file, state: 'error', msg: (err as Error).message }); return }
+    if (file.size > 15 * 1024 * 1024) { show({ file, state: 'error', msg: 'This PDF is over 15 MB. Save a smaller copy and try again.' }); return }
+    show({ file, state: 'reading' })
     try {
-      const found = await readPolicyPdf(file, localToday(), password)
-      setPdf({ file, state: 'ready', found })
-      if (found) { if (found.kind) setKind(found.kind); if (found.premium != null) setTyped(found.premium); ed.refill() }
+      const found = await readPolicyPdf(file, localToday(), password, { stopped: () => !live(), onPage: (n, of) => show({ file, state: 'reading', msg: `Reading the scan, page ${n}${of > 1 ? ` of up to ${of}` : ''}. This takes a few seconds a page.` }) })
+      show({ file, state: 'ready', found })
+      if (found && live()) { if (found.kind) setKind(found.kind); if (found.premium != null) setTyped(found.premium); ed.refill() }
     } catch (err) {
-      setPdf(err instanceof NeedsPassword ? { file, state: 'locked', msg: err.message } : { file, state: 'error', msg: (err as Error).message })
+      show(err instanceof NeedsPassword ? { file, state: 'locked', msg: err.message } : { file, state: 'error', msg: (err as Error).message })
     }
   }
 
@@ -212,6 +220,7 @@ export function InsurancePage({ p, reload }: Props) {
     ev.preventDefault()
     const { str, amount } = read(new FormData(ev.currentTarget))
     void ed.run(async () => {
+      if (pdf?.state === 'reading') throw new Error('The policy is still being read. Wait a moment, or tap “Remove this PDF”.')
       const value = saves ? amount('worth', 'Current value') : null
       const paid = saves ? amount('paid', 'Premiums paid so far') : null
       if (paid != null && value == null) throw new Error('Enter the current value as well, so the gain can be worked out.')
@@ -266,7 +275,7 @@ export function InsurancePage({ p, reload }: Props) {
     </div>
     <aside><section className="card" ref={ed.formRef}>
       <h2>{e ? 'Update policy' : 'Add a policy'}</h2>
-      <PdfBox pdf={pdf} replacing={!!e && docs.has(e.id)} busy={ed.busy} onRead={readPdf} onClear={() => setPdf(null)} />
+      <PdfBox pdf={pdf} replacing={!!e && docs.has(e.id)} busy={ed.busy} onRead={readPdf} onClear={() => { reading.current++; setPdf(null) }} />
       <form className="form" key={ed.version} onSubmit={submit}>
         <Field label="Type"><select name="kind" value={kind} onChange={x => setKind(x.target.value as PolicyKind)}>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
         <Field label="Policy name" hint="Leave out the policy number. It is not needed."><input name="name" required placeholder="LIC Jeevan Anand, self" defaultValue={got?.name ?? e?.name} /></Field>

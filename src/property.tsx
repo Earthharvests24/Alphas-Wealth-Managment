@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Buttons, Field, Message, Money, read, useEditor, type Props } from './accounts'
 import { fullDay, localToday, month, pct, rupees, short, sum, type Holding } from './data'
 import { DeleteButton } from './manage'
-import { convertArea, PAPERS, readPaper, type FieldKey, type Reading } from './paperPdf'
+import { asPdf } from './ocr'
+import { convertArea, extractPaper, guessKind, PAPERS, readPaper, type FieldKey, type Reading } from './paperPdf'
 import { NeedsPassword } from './policyPdf'
 import { deleteProperties, paperLink, propertiesOf, propertyName, propertyOf, PROPERTY_TYPES, removePapers, savePaper, saveProperty, UNITS, worthOf, type Paper, type Property } from './propertyData'
 import { num } from './statements'
@@ -13,7 +14,8 @@ const area = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2
 const rate = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 const per = (unit: string) => (unit === 'acre' ? 'an acre' : `a ${unit}`)
 const MAX_FILE = 50 * 1024 * 1024
-const ACCEPT = '.pdf,application/pdf,image/jpeg,image/png'
+const ACCEPT = '.pdf,application/pdf,image/*'
+const AUTO = 'Work it out for me'
 
 const Hero = ({ label, items }: { label: string; items: [string, string, string][] }) => <section className="hero" aria-label={label}>
   {items.map(([k, v, s]) => <div key={k}><div>{k}</div><div className="big">{v}</div><div>{s}</div></div>)}</section>
@@ -22,23 +24,36 @@ const Lines = ({ rows }: { rows: [string, string, string?, boolean?][] }) => <di
 
 // ---------- Reading a paper ----------
 
-type Opened = { file: File; kind: string; state: 'reading' | 'locked' | 'ready' | 'error'; msg?: string; got: Reading | null }
+type Opened = { file: File; kind: string; state: 'reading' | 'locked' | 'ready' | 'error'; msg?: string; text: string; scanned: boolean; got: Reading | null }
 function usePaper() {
   const [paper, setPaper] = useState<Opened | null>(null)
-  async function open(file: File, kind: string, password?: string): Promise<Reading | null> {
-    if (file.size > MAX_FILE) { setPaper({ file, kind, state: 'error', msg: 'This file is over 50 MB. Save a smaller copy and try again.', got: null }); return null }
-    setPaper({ file, kind, state: 'reading', got: null })
+  const run = useRef(0) // a later upload, or closing the page, stops the one before
+  useEffect(() => () => { run.current++ }, [])
+  /** With kind AUTO, the type of paper is worked out from its text. */
+  async function open(files: File[], kind: string, password?: string): Promise<Opened | null> {
+    const mine = ++run.current, live = () => run.current === mine
+    let base: Opened = { file: files[0], kind, state: 'reading', text: '', scanned: false, got: null }
+    const show = (o: Partial<Opened>) => { base = { ...base, ...o }; if (live()) setPaper(base); return live() ? base : null }
+    show({ msg: 'Reading…' })
     try {
-      const got = await readPaper(file, kind, localToday(), password)
-      setPaper({ file, kind, state: 'ready', got })
-      return got
+      const file = await asPdf(files)
+      show({ file })
+      if (file.size > MAX_FILE) { show({ state: 'error', msg: 'This file is over 50 MB. Save a smaller copy and try again.' }); return null }
+      const auto = kind === AUTO
+      const { text, scanned } = await readPaper(file, auto ? null : kind, localToday(), password, { stopped: () => !live(), onPage: (n, of) => show({ msg: `Reading the scan, page ${n}${of > 1 ? ` of up to ${of}` : ''}. This takes a few seconds a page.` }) })
+      const is = auto ? guessKind(text) ?? 'Other paper' : kind
+      return show({ state: 'ready', msg: undefined, kind: is, text, scanned, got: text.length < 40 ? null : extractPaper(text, is, localToday()) })
     } catch (e) {
-      setPaper({ file, kind, state: e instanceof NeedsPassword ? 'locked' : 'error', msg: (e as Error).message, got: null })
+      show({ state: e instanceof NeedsPassword ? 'locked' : 'error', msg: (e as Error).message })
       return null
     }
   }
-  return { paper, open, clear: () => setPaper(null) }
+  /** Reads the same text again as another type of paper. */
+  const setKind = (kind: string) => setPaper(o => o && { ...o, kind, got: o.state === 'ready' && o.text.length >= 40 ? extractPaper(o.text, kind, localToday()) : null })
+  return { paper, open, setKind, clear: () => { run.current++; setPaper(null) } }
 }
+const CLEARER = 'Try a straight, well-lit photo of the page that shows the amounts. The paper can still be kept, and any figure can be typed.'
+const UNREADABLE = `The text could not be made out. ${CLEARER}`
 const Unlock = ({ msg, onOpen }: { msg?: string; onOpen: (password: string) => void }) => <form className="unlock" onSubmit={e => { e.preventDefault(); onOpen(String(new FormData(e.currentTarget).get('pdfpass'))) }}>
   <p>{msg} It is only used to read the file and is not saved.</p><input name="pdfpass" type="password" required autoComplete="off" aria-label="PDF password" /><button className="btn">Open</button></form>
 
@@ -68,13 +83,22 @@ function PropertyForm({ reload, id, x, onDone }: { reload: () => Promise<void>; 
   const set = (k: keyof typeof blank) => (e: { target: { value: string } }) => { const v = e.target.value; setF(o => ({ ...o, [k]: v })) }
   const n = (s: string) => num(s) ?? 0
 
-  async function readDeed(file: File, password?: string) {
-    const got = await deed.open(file, 'Sale deed', password)
-    if (!got) return
-    const { price, on, area: a } = got.fields
-    const size = a ? n(a.value) : n(f.area)
+  const now = useRef(f)
+  now.current = f // reading takes a while, and the form can be typed in meanwhile
+  const filled = useRef<Partial<typeof blank>>({})
+  const undo = (o: typeof blank) => ({ ...o, ...Object.fromEntries(Object.entries(filled.current).flatMap(([k, v]) => (o[k as keyof typeof o] === v ? [[k, blank[k as keyof typeof blank]]] : []))) })
+  async function readDeed(files: File[], password?: string) {
+    const got = (await deed.open(files, 'Sale deed', password))?.got
+    if (!got) { if (Object.keys(filled.current).length) { setF(undo(now.current)); filled.current = {}; setDeedPrice(null) } return }
+    const { price, on, area: a, stamp, reg } = got.fields
+    const size = a ? n(a.value) : n(now.current.area)
     setDeedPrice(price ? n(price.value) : null)
-    setF(o => ({ ...o, area: a ? String(size) : o.area, unit: a && got.unit ? got.unit : o.unit, on: on?.value ?? o.on, r0: price && size > 0 ? String(Math.round((n(price.value) / size) * 100) / 100) : o.r0 }))
+    if (stamp || reg) setMore(true)
+    // Whatever an earlier deed filled in goes first, so two papers are never mixed.
+    const o = undo(now.current)
+    const next = { ...o, type: got.type ?? o.type, place: o.place || (got.place ?? ''), stamp: stamp?.value ?? o.stamp, reg: reg?.value ?? o.reg, area: a ? String(size) : o.area, unit: a && got.unit ? got.unit : o.unit, on: on?.value ?? o.on, r0: price && size > 0 ? String(Math.round((n(price.value) / size) * 100) / 100) : o.r0 }
+    filled.current = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== o[k as keyof typeof o]))
+    setF(next)
   }
 
   /** Null until the area and rates are filled in. */
@@ -86,6 +110,9 @@ function PropertyForm({ reload, id, x, onDone }: { reload: () => Promise<void>; 
     const from = { ...x?.from }
     if (deedPrice && exact !== r0) from.price = 'Sale deed'; else if (deedPrice && deedPrice === r0 * size) from.price = 'Sale deed'
     else if (x && (exact !== x.rates[0][1] || size !== x.area)) delete from.price
+    const deedGot = deed.paper?.got?.fields
+    if (deedGot?.stamp && f.stamp === deedGot.stamp.value) from.stamp = 'Sale deed'
+    if (deedGot?.reg && f.reg === deedGot.reg.value) from.reg = 'Sale deed'
     if (x && n(f.stamp) !== x.stamp) delete from.stamp
     if (x && n(f.reg) !== x.reg) delete from.reg
     const base = x ?? { hasLoan: f.buy === 'loan', lender: '', taken: n(f.taken), irate: 0, loan: n(f.loan), papers: [] as Paper[], rates: [] as [string, number][] }
@@ -98,6 +125,7 @@ function PropertyForm({ reload, id, x, onDone }: { reload: () => Promise<void>; 
     ev.preventDefault()
     const file = deed.paper && deed.paper.state !== 'error' && deed.paper.state !== 'reading' ? deed.paper.file : null
     void ed.run(async () => {
+      if (deed.paper?.state === 'reading') throw new Error('The deed is still being read. Wait a moment, or tap “Stop reading”.')
       for (const [k, label] of [['area', 'Area'], ['r0', 'The rate you bought at'], ['r1', 'The rate now'], ['share', 'Your share'], ['stamp', 'Stamp duty'], ['reg', 'Registration fee'], ['other', 'Other costs'], ['rent', 'Rent'], ['taken', 'Loan taken'], ['loan', 'Loan left']] as const) {
         const v = f[k].trim()
         if (v && (num(v) == null || num(v)! < 0)) throw new Error(`${label} must be a number, such as 1150.`)
@@ -106,7 +134,7 @@ function PropertyForm({ reload, id, x, onDone }: { reload: () => Promise<void>; 
       if (f.on > localToday()) throw new Error('The purchase date cannot be in the future.')
       if (x && x.rates[1] && f.on > x.rates[1][0]) throw new Error(`The purchase date must be before the first rate update, ${fullDay(x.rates[1][0])}.`)
       const saved = await saveProperty(id, draft)
-      setF(blank); setMore(false); setDeedPrice(null); deed.clear()
+      setF(blank); filled.current = {}; setMore(false); setDeedPrice(null); deed.clear()
       if (file) return storePaper(saved, draft, 'Sale deed', deedPrice ? `Purchase price ${rupees(deedPrice)}` : 'Kept with the property', file)
       onDone?.()
     }, x ? 'Saved.' : `Added ${draft ? propertyName(draft) : 'the property'}. Tap it to add its papers and loan.`)
@@ -114,17 +142,17 @@ function PropertyForm({ reload, id, x, onDone }: { reload: () => Promise<void>; 
 
   const paper = deed.paper
   return <>
-    {!x && <div className="pdf"><label className="drop"><input type="file" accept={ACCEPT} aria-label="Sale deed" disabled={ed.busy || paper?.state === 'reading'} onChange={e => { const file = e.target.files?.[0]; if (file) void readDeed(file); e.target.value = '' }} />
-      <b style={{ color: 'var(--ink)' }}>Upload the sale deed</b><br />It fills in the area, price and date</label>
+    {!x && <div className="pdf"><label className="drop"><input type="file" multiple accept={ACCEPT} aria-label="Sale deed" disabled={ed.busy || paper?.state === 'reading'} onChange={e => { const files = [...e.target.files ?? []]; e.target.value = ''; if (files.length) void readDeed(files) }} />
+      <b style={{ color: 'var(--ink)' }}>Upload the sale deed</b><br />PDF, scan or photos. It fills in the form below</label>
       {paper && <div className={`note ${paper.state === 'ready' && paper.got && Object.keys(paper.got.fields).length ? 'good' : 'warn'}`} role="status"><div><b>{paper.file.name}</b>
-        {paper.state === 'reading' && <p>Reading…</p>}
+        {paper.state === 'reading' && <p>{paper.msg}</p>}
         {paper.state === 'error' && <p>{paper.msg}</p>}
-        {paper.state === 'locked' && <Unlock msg={paper.msg} onOpen={pw => void readDeed(paper.file, pw)} />}
-        {paper.state === 'ready' && !paper.got && <p>This is a scan or photo, so it cannot be read. Type the details below, and the deed will still be kept.</p>}
-        {paper.state === 'ready' && paper.got && (Object.keys(paper.got.fields).length ? <><p>Check these against the deed.</p>
-          <ul>{(['price', 'on', 'area'] as const).flatMap(k => { const g = paper.got!.fields[k]; return g ? [<li key={k}><b>{k === 'price' ? 'Price' : k === 'on' ? 'Date' : 'Area'}</b> from “{g.from}”</li>] : [] })}</ul></>
-          : <p>No figures were recognised. Type them below, and the deed will still be kept.</p>)}
-        <button type="button" className="textlink" onClick={() => { deed.clear(); setDeedPrice(null) }}>Remove this paper</button></div></div>}</div>}
+        {paper.state === 'locked' && <Unlock msg={paper.msg} onOpen={pw => void readDeed([paper.file], pw)} />}
+        {paper.state === 'ready' && !paper.got && <p>{UNREADABLE}</p>}
+        {paper.state === 'ready' && paper.got && (Object.keys(paper.got.fields).length ? <><p>{paper.scanned ? 'Read from a scan, so check each figure against the deed.' : 'Check these against the deed.'}</p>
+          <ul>{(['price', 'on', 'area', 'stamp', 'reg'] as const).flatMap(k => { const g = paper.got!.fields[k]; return g ? [<li key={k}><b>{k === 'price' ? 'Price' : k === 'on' ? 'Date' : k === 'area' ? 'Area' : k === 'stamp' ? 'Stamp duty' : 'Registration fee'}</b> from “{g.from}”</li>] : [] })}</ul></>
+          : <p>No figures were found in the text. {CLEARER}</p>)}
+        <button type="button" className="textlink" onClick={() => { deed.clear(); setDeedPrice(null); setF(undo(f)); filled.current = {} }}>{paper.state === 'reading' ? 'Stop reading' : 'Remove this paper'}</button></div></div>}</div>}
     <form className="form" onSubmit={submit}>
       <div className="pair">
         <div className="full"><Field label="Property type"><select value={f.type} name="type" onChange={set('type')}>{PROPERTY_TYPES.map(t => <option key={t}>{t}</option>)}</select></Field></div>
@@ -293,10 +321,12 @@ const LABELS: Record<FieldKey, string> = { price: 'Purchase price, ₹', on: 'Da
 
 function PapersTab({ id, x, reload }: Props & { id: number; x: Property }) {
   const ed = useEditor<Holding>(reload)
-  const { paper, open, clear } = usePaper()
-  const [kind, setKind] = useState('Sale deed')
+  const { paper, open, setKind: reread, clear } = usePaper()
+  const [chosen, setChosen] = useState(AUTO)
   const [error, setError] = useState('')
-  const c = worthOf(x), keys = PAPERS[kind], got = paper?.got
+  const kind = paper?.state === 'ready' ? paper.kind : chosen
+  const c = worthOf(x), got = paper?.got, about = PAPERS[kind] ?? PAPERS['Other paper']
+  const keys = [...about.keys, ...about.also.filter(k => got?.fields[k])]
   const initial = (k: FieldKey) => { const g = got?.fields[k]; return !g ? '' : k === 'area' && got?.unit ? area(convertArea(num(g.value) ?? 0, got.unit, x.unit)) : g.value }
 
   function submit(ev: FormEvent<HTMLFormElement>) {
@@ -337,22 +367,22 @@ function PapersTab({ id, x, reload }: Props & { id: number; x: Property }) {
   const src = (k: 'price' | 'stamp' | 'reg') => (k !== 'price' && !x[k] ? 'Not entered' : x.from[k] ? `From the ${x.from[k]!.toLowerCase()}` : 'Typed by you')
 
   return <><div className="cols" style={{ alignItems: 'stretch' }}>
-    <section className="card half"><h2>Upload a paper</h2><p className="sub">Choose what it is, then add the PDF or photo. The figures it finds are shown for you to check before anything is saved.</p>
-      <Field label="Which paper is it?"><select name="paperkind" value={kind} disabled={ed.busy} onChange={e => { setKind(e.target.value); clear() }}>{Object.keys(PAPERS).map(k => <option key={k}>{k}</option>)}</select></Field>
-      <div className="pdf"><label className="drop"><input type="file" accept={ACCEPT} aria-label="Property paper" disabled={ed.busy || paper?.state === 'reading'} onChange={e => { const f = e.target.files?.[0]; if (f) void open(f, kind); e.target.value = '' }} /><b style={{ color: 'var(--ink)' }}>Choose the {kind.toLowerCase()}</b><br />PDF or photo, up to 50 MB</label>
+    <section className="card half"><h2>Upload a paper</h2><p className="sub">Add a PDF, a scan or photos in English, Hindi or Marathi. The figures are filled in for you to check before anything is saved.</p>
+      <Field label="Which paper is it?"><select name="paperkind" value={kind} disabled={ed.busy || paper?.state === 'reading'} onChange={e => { setChosen(e.target.value); if (paper?.state === 'ready' && e.target.value !== AUTO) reread(e.target.value); else clear() }}>{[AUTO, ...Object.keys(PAPERS)].map(k => <option key={k}>{k}</option>)}</select></Field>
+      <div className="pdf"><label className="drop"><input type="file" multiple accept={ACCEPT} aria-label="Property paper" disabled={ed.busy || paper?.state === 'reading'} onChange={e => { const files = [...e.target.files ?? []]; e.target.value = ''; if (files.length) void open(files, chosen) }} /><b style={{ color: 'var(--ink)' }}>{chosen === AUTO ? 'Choose a paper' : `Choose the ${chosen.toLowerCase()}`}</b><br />PDF, scan or photos. Select several photos together if they are pages of one paper</label>
         {paper && <div className={`note ${paper.state === 'ready' ? 'good' : 'warn'}`} role="status"><div style={{ flex: 1, minWidth: 0 }}><b>{paper.file.name}</b>
-          {paper.state === 'reading' && <p>Reading…</p>}
+          {paper.state === 'reading' && <p>{paper.msg}</p>}
           {paper.state === 'error' && <p>{paper.msg}</p>}
-          {paper.state === 'locked' && <Unlock msg={paper.msg} onOpen={pw => void open(paper.file, kind, pw)} />}
-          {paper.state === 'ready' && <form className="form" style={{ marginTop: 8 }} onSubmit={submit}>
-            <p>{!keys.length ? 'There are no figures to read. It will be kept with the property.' : !got ? 'This is a scan or photo, so it cannot be read. Type the figures from it, or leave them empty just to keep the paper.' : keys.some(k => got.fields[k]) ? 'Check what was read, and correct anything that is wrong.' : 'No figures were recognised. Type them from the paper, or leave them empty just to keep it.'}</p>
+          {paper.state === 'locked' && <Unlock msg={paper.msg} onOpen={pw => void open([paper.file], chosen, pw)} />}
+          {paper.state === 'ready' && <form className="form" key={kind} style={{ marginTop: 8 }} onSubmit={submit}>
+            <p>{chosen === AUTO && got && <>This looks like: <b>{kind.toLowerCase()}</b>. If not, change it above. </>}{!got && (keys.length || chosen === AUTO) ? UNREADABLE : !keys.length ? 'There are no figures to fill in. It will be kept with the property.' : keys.some(k => got!.fields[k]) ? (paper.scanned ? 'Read from a scan, so check each figure against the paper.' : 'Check what was read, and correct anything that is wrong.') : `No figures were found in the text. ${CLEARER}`}</p>
             {keys.map(k => <Field key={k} label={k === 'area' ? `Area, ${x.unit}` : LABELS[k]} hint={got?.fields[k] && `Read from “${got.fields[k]!.from}”`}><input name={k} type={k === 'on' ? 'date' : 'text'} inputMode={k === 'on' ? undefined : 'decimal'} defaultValue={initial(k)} /></Field>)}
             <div className="tabs"><button className="btn primary" disabled={ed.busy}>{ed.busy ? 'Saving…' : keys.length ? 'Save and use these figures' : 'Save this paper'}</button><button type="button" className="btn" disabled={ed.busy} onClick={clear}>Remove this paper</button></div>
           </form>}
-          {(paper.state === 'error' || paper.state === 'locked') && <button type="button" className="textlink" onClick={clear}>Remove this paper</button>}
+          {paper.state !== 'ready' && <button type="button" className="textlink" onClick={clear}>{paper.state === 'reading' ? 'Stop reading' : 'Remove this paper'}</button>}
         </div></div>}</div>
       <div style={{ marginTop: 12 }}><Message s={ed.status} /></div>
-      <p className="small" style={{ marginTop: 12 }}>Papers are private to your login. Aadhaar, PAN and the names on the paper are not picked out or listed.</p></section>
+      <p className="small" style={{ marginTop: 12 }}>Papers are read on your own device and are private to your login. Aadhaar, PAN and the names on the paper are not picked out or listed.</p></section>
     <section className="card side"><h2>What you paid</h2><Lines rows={[['Purchase price', rupees(c.price), src('price')], ['Stamp duty', rupees(x.stamp), src('stamp')], ['Registration fee', rupees(x.reg), src('reg')], ['Other costs', rupees(x.other), x.other ? 'Typed by you' : 'Not entered'], ['You paid', rupees(c.paid), 'Used to work out the upside', true]]} /></section></div>
     <section className="card"><h2>Saved papers</h2>{error && <p className="error" role="alert">{error}</p>}
       {x.papers.map((q, i) => <div className="dataset" key={q.kind + i}><div className="split" style={{ alignItems: 'center' }}><div><div className="name">{q.kind}</div><div className="small">{q.read} · added {fullDay(q.added)}</div></div>
