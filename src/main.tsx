@@ -6,6 +6,7 @@ import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pa
 import { InsurancePage, PpfPage } from './accounts'
 import { BankPage, DepositsPage } from './bank'
 import { CashPage, InvestPage } from './cashPage'
+import { setEquityCap } from './goalPlan'
 import { GoalsPage } from './goals'
 import { joinFolios } from './history'
 import { HoldingDetail, HoldingsPage } from './holdings'
@@ -13,12 +14,13 @@ import { PropertyDetail, propertyLine, PropertyPage } from './property'
 import { propertyOf } from './propertyData'
 import { ManagePage } from './manage'
 import { RiskPage } from './risk'
+import { profileOf } from './riskProfile'
 import { Brand, GROUPS, Icon, NAV } from './icons'
 import './styles.css'
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
   'overview': { title: 'Wealth overview', sub: 'Equity, mutual funds, property, bank, FDs, PPF and insurance in one place.', view: p => <Overview p={p} /> },
-  'expenses': { title: 'Income and expenses', sub: 'What comes in, what goes out, and where the rest should be invested.', view: (p, reload) => <CashPage p={p} reload={reload} /> },
+  'expenses': { title: 'Income and expenses', sub: 'What comes in, what goes out, and what is left to invest.', view: (p, reload) => <CashPage p={p} reload={reload} /> },
   'risk': { title: 'Risk profile', sub: 'Five questions that set how much of your money may go into equity.', view: (p, reload) => <RiskPage p={p} reload={reload} /> },
   'invest': { title: 'Where to invest', sub: 'Protect your family first, then your goals, then the long term.', view: (p, reload) => <InvestPage p={p} reload={reload} /> },
   'goals': { title: 'Goals', sub: 'What you are saving for, how far you have come and what to do next.', view: (p, reload) => <GoalsPage p={p} reload={reload} /> },
@@ -42,7 +44,7 @@ function Shell() {
   const [route, setRoute] = useState(readRoute)
   const [menu, setMenu] = useState(false)
   const [stored, setPortfolio] = useState<Portfolio | null>(null)
-  const portfolio = useMemo(() => stored && joinFolios(stored), [stored])
+  const portfolio = useMemo(() => { setEquityCap(profileOf(stored?.profile.risk ?? null)?.equity ?? null); return stored && joinFolios(stored) }, [stored])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 

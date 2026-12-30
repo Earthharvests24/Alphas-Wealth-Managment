@@ -90,9 +90,15 @@ export function monthlyBuys(p: Portfolio, rows: Linked[]) {
 export const TAX = 0.125
 /** The most that should sit in shares, by years left. It falls in steps so a crash near the date does less harm. */
 const PATH = { must: [[0, 0], [5, 10], [10, 40], [15, 60]], want: [[0, 0], [5, 20], [10, 50], [15, 60]] }
-export function shareFor(years: number, must: boolean) {
+let cap: number | null = null
+/** The saved risk profile's limit on equity, or null. Set when the portfolio loads, so every page uses the same one. */
+export const setEquityCap = (v: number | null) => { cap = v }
+export const longTermShare = () => cap ?? 60
+export const shareFor = (years: number, must: boolean) => Math.min(cap ?? 60, onPath(years, must))
+function onPath(years: number, must: boolean) {
   const path = PATH[must ? 'must' : 'want']
-  if (years >= 15) return 60
+  // A Growth profile may go past 60%, but only for goals more than 15 years away.
+  if (years >= 15) return 60 + Math.max(0, longTermShare() - 60) * Math.min(1, (years - 15) / 5)
   const i = path.findIndex(([y]) => years <= y)
   if (i <= 0) return 0
   const [[a, from], [b, to]] = [path[i - 1], path[i]]
@@ -128,7 +134,7 @@ type Futures = { lump: Float64Array[]; sip: Float64Array[] }
 const cache = new Map<string, Futures>()
 /** What ₹1 today, and ₹1 a month, become in 1,000 possible markets. Seeded, so the same plan always gives the same answer. */
 function futures(x: Plan): Futures {
-  const n = monthsLeft(x), key = [n, x.must, x.eq, x.safe, x.step].join()
+  const n = monthsLeft(x), key = [n, x.must, x.eq, x.safe, x.step, cap].join()
   const known = cache.get(key)
   if (known) return known
   const at = dates(x), lump = at.map(() => new Float64Array(PATHS)), sip = at.map(() => new Float64Array(PATHS))

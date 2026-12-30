@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { booksOf, sheetOf } from './cash'
+import { profileOf } from './riskProfile'
 import { fullDay, localToday, rupees, short, sum, type Portfolio } from './data'
 import {
   band, costToday, curveOf, dates, deleteGoal, expected, fixesFor, goalsOf, IDEAS, linkable, linkedOf, linkKey, monthlyBuys, neededSip, newPlan, POPULAR, project, reviewDue, saveGoal, settle, shareFor,
@@ -283,6 +284,7 @@ export function GoalsPage({ p, reload }: { p: Portfolio; reload: () => Promise<v
   const order = [...named].sort((a, b) => Number(b.r.plan.must) - Number(a.r.plan.must) || a.r.plan.year - b.r.plan.year)
   const kpi = (l: string, v: string, t: string, first = false) => <div className={`kpi${first ? ' first' : ''}`}><div><div>{l}</div><div className="big">{v}</div><div>{t}</div></div></div>
   const books = p.flows.length ? booksOf(p.flows) : null, sheet = books && sheetOf(books, books.full), spare = sheet && sheet.earned > 0 ? sheet.earned - sheet.spent : null
+  const profile = profileOf(p.profile.risk)
   const sample = p.holdings.some(h => h.is_sample)
   return <>
     {sample && <div className="note warn"><b className="k">Sample data</b><span>The sample portfolio is showing. Saving your first goal removes it, and only your own investments can be linked.</span></div>}
@@ -314,7 +316,7 @@ export function GoalsPage({ p, reload }: { p: Portfolio; reload: () => Promise<v
         {todo.map(([k, l, to]) => <div className={`todo${x.done.includes(k) ? ' ticked' : ''}`} key={k}><label><input type="checkbox" checked={x.done.includes(k)} onChange={e => set({ done: e.target.checked ? [...x.done, k] : x.done.filter(v => v !== k) })} /><span>{l}</span></label><button className="textlink" aria-label={`Open: ${l}`} onClick={() => go(to, true)}>Open</button></div>)}</section>
     </div>
 
-    {named.length > 0 && <section className="card"><h2>Where each month's money should go</h2><p className="sub">Must-have goals first, then by date. If you can't fund everything, start from the top.{spare != null && <> Your income leaves about {rupees(Math.max(0, Math.round(spare)))} a month after spending. <a className="more" href="#/expenses">See expenses</a></>}</p>
+    {named.length > 0 && <section className="card"><h2>Where each month's money should go</h2><p className="sub">Must-have goals first, then by date. If you can't fund everything, start from the top.{profile && <> Equity follows your {profile.name} <a className="more" href="#/risk">risk profile</a>.</>}{spare != null && <> Your income leaves about {rupees(Math.max(0, Math.round(spare)))} a month after spending. <a className="more" href="#/expenses">See expenses</a></>}</p>
       <div className="scroll"><table className="ledger"><thead><tr><th>Goal</th><th>You invest now</th><th>Needed</th><th>Into equity funds</th><th>Into PPF, FDs, debt funds</th></tr></thead>
         <tbody>{order.map(v => <tr key={v.r.key}><th>{v.r.name}<div className="small">{v.r.plan.must ? 'Must have' : 'Good to have'} · {v.r.plan.year}</div></th><td>{rupees(v.r.plan.sip)}</td><td>{rupees(needed(v))}</td><td>{rupees(Math.round(equityOf(v) / 100) * 100)}</td><td>{rupees(needed(v) - Math.round(equityOf(v) / 100) * 100)}</td></tr>)}</tbody>
         <tfoot><tr><th>Total</th><td>{rupees(sum(order, v => v.r.plan.sip))}</td><td>{rupees(sum(order, needed))}</td><td>{rupees(sum(order, v => Math.round(equityOf(v) / 100) * 100))}</td><td>{rupees(sum(order, v => needed(v) - Math.round(equityOf(v) / 100) * 100))}</td></tr></tfoot></table></div></section>}

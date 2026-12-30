@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { saveProfile, type Portfolio } from './data'
+import { ProfileSetup } from './protect'
 import { profileOf, QUESTIONS } from './riskProfile'
 
 export function RiskPage({ p, reload }: { p: Portfolio; reload: () => Promise<void> }) {
@@ -8,7 +9,7 @@ export function RiskPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
   const profile = profileOf(a)
   async function save() {
     setBusy(true); setNote(null)
-    try { await saveProfile({ risk: a }); await reload(); setNote({ t: 'ok', msg: 'Saved. Where to invest now follows this profile.' }) }
+    try { await saveProfile({ risk: a }); await reload(); setNote({ t: 'ok', msg: 'Saved. Goals and Where to invest now follow this profile.' }) }
     catch (e) { setNote({ t: 'error', msg: `Not saved: ${(e as Error).message}` }) }
     setBusy(false)
   }
@@ -17,7 +18,7 @@ export function RiskPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
       {profile && <><p>Up to {profile.equity}% in equity. A goal that is close by may hold less than this.</p><div className="bar" style={{ marginTop: 12 }}><div style={{ width: `${profile.equity}%` }} /></div></>}</section>
     {QUESTIONS.map(([q, options], n) => <section className="card" key={q}><h2 style={{ marginBottom: 12 }}>{n + 1}. {q}</h2>
       <div className="ranges" role="group" aria-label={q}>{options.map((o, v) => <button key={o} aria-pressed={a[n] === v} onClick={() => { setA(a.map((x, k) => (k === n ? v : x))); setNote(null) }}>{o}</button>)}</div></section>)}
-    {!p.profileReady && <p className="error">Saving is not set up in your database yet. Run the plan_profile migration first.</p>}
+    {!p.profileReady && <ProfileSetup />}
     {note && <p className={note.t} role="status">{note.msg}</p>}
     <div><button className="btn primary" disabled={!profile || busy || !p.profileReady} onClick={() => void save()}>Save my profile</button></div>
     <p className="small">A planning aid, not professional advice.</p>

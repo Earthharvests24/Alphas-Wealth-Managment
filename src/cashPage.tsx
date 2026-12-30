@@ -1,12 +1,13 @@
 import { allInPlace, essentialsOf, ProtectFirst } from './protect'
 import { profileOf } from './riskProfile'
+import { SetupCard } from './setup'
 import { useEffect, useRef, useState } from 'react'
 import setup from '../supabase/migrations/20261228130000_cashflow.sql?raw'
 import {
   ALL, booksOf, deleteFlows, EARN, importFlows, INVEST, moveFlows, NEEDS, ONCE, repeating, sheetOf, sortOf, sortRows, typeFlow, UNSORTED, WANTS, wording, type Books, type Flow, type Sheet,
 } from './cash'
 import { readStatement, type Statement } from './cashParse'
-import { fullDay, localToday, rupees, short, sqlEditor, sum, type Portfolio } from './data'
+import { fullDay, localToday, rupees, short, sum, type Portfolio } from './data'
 import { NeedsPassword } from './policyPdf'
 import { readSlip, replaces, saveSlip, slipsOf, type Slip, type SlipRead } from './slip'
 
@@ -189,12 +190,9 @@ let cuts: Record<string, number> = {}
 const savingOf = (avg: Sheet) => sum(avg.spend.filter(l => !NEEDS.includes(l.category) && l.category !== UNSORTED && l.category !== 'Credit card bill' && l.amount >= 500), l => l.amount * (cuts[l.category] ?? 0) / 100)
 
 export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<void> }) {
-  const [view, setView] = useState('avg'), [open, setOpen] = useState(''), [cut, setCut] = useState<Record<string, number>>(cuts), [copied, setCopied] = useState(''), [note, setNote] = useState<{ t: 'ok' | 'error'; msg: string } | null>(null), [busy, setBusy] = useState(false)
+  const [view, setView] = useState('avg'), [open, setOpen] = useState(''), [cut, setCut] = useState<Record<string, number>>(cuts), [note, setNote] = useState<{ t: 'ok' | 'error'; msg: string } | null>(null), [busy, setBusy] = useState(false)
   const list = useRef<HTMLElement>(null)
-  if (!p.flowsReady) return <div className="stack"><section className="card"><h2>One quick setup, then this page is ready</h2><p className="sub">Your database needs a place to keep income and expenses. Nothing you already have changes.</p>
-    <ol style={{ fontSize: 14 }}><li style={{ marginBottom: 12 }}><button className="btn primary" onClick={() => void navigator.clipboard.writeText(setup).then(() => setCopied('Copied.'), () => setCopied('Copying was blocked. Open "See the setup text" below and copy it by hand.'))}>Copy the setup text</button> <span role="status" className="small">{copied}</span></li>
-      <li style={{ marginBottom: 12 }}><a className="btn" href={sqlEditor} target="_blank" rel="noreferrer">Open Supabase</a> <span className="small">Opens an empty box in your Alphas project.</span></li><li>Click in the box, paste, click once on an empty part so nothing is highlighted, and press Run. If it asks you to confirm, choose Run again. It should say "Success".</li><li>Come back here and <button className="textlink more" onClick={() => location.reload()}>refresh the page</button>.</li></ol>
-    <details className="assume"><summary>See the setup text</summary><pre className="setup" tabIndex={0}>{setup}</pre></details></section></div>
+  if (!p.flowsReady) return <div className="stack"><SetupCard text={setup} why="Your database needs a place to keep income and expenses. Nothing you already have changes." /></div>
 
   const b: Books = booksOf(p.flows), add = <AddMoney key="add" p={p} reload={reload} />
   if (!p.flows.length) return <div className="stack">{add}<section className="card"><h2>What you will see here</h2><div className="row" style={{ gap: 12, marginTop: 14 }}>{[['Where money comes from', 'Salary, business, rent, interest and dividends.'], ['Where it goes', 'Rent, food, petrol, travel, cards and bills, sorted for you.'], ['What you can save', 'Costs that rose, subscriptions, and what small cuts add up to.'], ['Where to invest the rest', 'Safety money first, then your goals, then the long term.']].map(([t, d], i) => <div className="step" key={t}><i>{i + 1}</i><p style={{ fontWeight: 600, marginTop: 10, color: 'var(--ink)' }}>{t}</p><p>{d}</p></div>)}</div></section></div>
@@ -247,7 +245,7 @@ export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
     </section>
 
     <div className="cols">
-      <section className="card half"><h2>What you can save</h2><p className="sub">Try small cuts. The plan below updates as you choose.</p>
+      <section className="card half"><h2>What you can save</h2><p className="sub">Try small cuts. Where to invest updates as you choose.</p>
         {wants.length ? <div className="cuts">{wants.slice(0, 6).map(l => <div key={l.category}><span>{l.category}<span className="small"> · {rupees(Math.round(l.amount))} a month</span></span><select className="typebox" aria-label={`Cut ${l.category}`} value={cut[l.category] ?? 0} onChange={e => setCut(cuts = { ...cut, [l.category]: +e.target.value })}>{[0, 10, 20, 30, 50].map(v => <option key={v} value={v}>{v ? `Cut ${v}%, save ${rupees(Math.round(l.amount * v / 100))}` : 'No cut'}</option>)}</select></div>)}</div> : <p className="empty">Nothing stands out yet. Sort your payments, and flexible costs such as shopping and eating out appear here.</p>}
         {saving > 0 && <div className="flow"><div><span className="small">Extra each month</span><div className="big hot">{rupees(Math.round(saving))}</div></div><div><span className="small">Invested for 10 years at 8%</span><div className="big">{short(grown)}</div></div></div>}
         {rises.length + (fees >= 50 ? 1 : 0) + subs.length > 0 && <div className="lines" style={{ marginTop: 16 }}>
@@ -275,7 +273,7 @@ export function InvestPage({ p, reload }: { p: Portfolio; reload: () => Promise<
     {tab === 'protect' ? <ProtectFirst p={p} avg={avg} extra={saving} reload={reload} /> : <>
       <p className="sub">{profile ? `Follows your ${profile.name} profile: up to ${profile.equity}% in equity.` : 'No risk profile saved yet.'} <a className="more" href="#/risk">{profile ? 'Change' : 'Set it'}</a></p>
     <section className="card"><h2>Where to invest what is left</h2>
-      {avg.earned <= 0 ? <p className="empty">Add your income first. Then this shows how much you can invest each month and where.</p> : r.free <= 0 ? <p className="empty">You spend {rupees(Math.round(avg.spent - avg.earned))} a month more than comes in, so any SIP is being paid from your savings. Start with the cuts above, then come back to this plan.</p> : <>
+      {avg.earned <= 0 ? <p className="empty">Add your income first. Then this shows how much you can invest each month and where. <a className="more" href="#/expenses">Open expenses</a></p> : r.free <= 0 ? <p className="empty">You spend {rupees(Math.round(avg.spent - avg.earned))} a month more than comes in, so any SIP is being paid from your savings. Start with the cuts in <a className="more" href="#/expenses">Expenses</a>, then come back to this plan.</p> : <>
         <p className="sub">You can invest about {rupees(r.free)} a month{saving > 0 ? ', with your cuts' : ''}. You invest {rupees(Math.max(0, Math.round(avg.invested)))} now{avg.invested > r.free * 1.02 ? ', which is more than your income leaves, so part of it comes from savings.' : r.free - avg.invested > 500 ? `, so ${rupees(Math.round(r.free - Math.max(0, avg.invested)))} more could be put to work.` : '. That is about right.'}</p>
         <ol className="route">{r.stops.map(v => <li key={v.key} className={v.done ? 'done' : v.amount ? '' : 'none'}><div className="split"><b>{v.title}</b><b>{v.done ? 'Done' : v.amount ? `${rupees(v.amount)} a month` : '₹0'}</b></div><span className="part"><i style={{ width: `${v.done ? 0 : v.amount / r.free * 100}%` }} /></span><p className="small">{v.why} {v.amount > 0 && v.key.startsWith('g') || v.key === 'long' ? <>Put {rupees(v.equity)} in equity mutual funds and {rupees(v.amount - v.equity)} in PPF, FDs or debt funds. </> : null}{v.href && <a className="more" href={v.href}>Open goals</a>}</p></li>)}</ol>
         <div className="flow"><div><span className="small">Equity mutual funds</span><div className="big hot">{rupees(r.equity)}</div></div><div><span className="small">Safer places and loans</span><div className="big">{rupees(r.safe)}</div></div><div><span className="small">Total each month</span><div className="big">{rupees(r.equity + r.safe)}</div></div></div></>}

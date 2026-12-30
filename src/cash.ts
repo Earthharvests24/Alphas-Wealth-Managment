@@ -1,7 +1,6 @@
 import { cashParts, check, clearSample, healthCover, localToday, sum, supabase, type Portfolio } from './data'
-import { goalsOf, linkedOf, linkKey, neededSip, shareFor, yearsLeft } from './goalPlan'
+import { goalsOf, linkedOf, linkKey, longTermShare, neededSip, shareFor, yearsLeft } from './goalPlan'
 import { propertiesOf } from './propertyData'
-import { profileOf } from './riskProfile'
 import { matchSlips, slipOf, slipsOf } from './slip'
 
 export type Direction = 'in' | 'out'
@@ -175,8 +174,6 @@ export const SAFE_MONTHS = 6
 export function routeOf(p: Portfolio, s: Sheet, extra: number) {
   const free = down100(Math.max(0, s.earned - s.spent + extra)), stops: Stop[] = []
   let left = free
-  // The most that may go into equity. With no saved profile, the earlier rules apply unchanged.
-  const cap = profileOf(p.profile.risk)?.equity ?? 100
   const cash = cashParts(p), goals = goalsOf(p).filter(g => g.state.target > 0), rainy = (n: string) => /emergency|rainy|safety/i.test(n)
   // Bank money and deposits already promised to another goal are not safety money.
   const promised = (h: Portfolio['holdings'][number]) => sum(goals.filter(g => !rainy(g.name)), g => g.plan.links[linkKey(h)] ?? 0)
@@ -190,13 +187,13 @@ export function routeOf(p: Portfolio, s: Sheet, extra: number) {
   for (const g of goals.filter(g => !rainy(g.name)).sort((a, b) => Number(b.plan.must) - Number(a.plan.must) || a.plan.year - b.plan.year)) {
     const needed = neededSip(g.plan, linkedOf(p, g.plan).have), amount = Math.min(left, needed), y = yearsLeft(g.plan)
     if (!needed) { stops.push({ key: `g${g.id}`, title: g.name, amount: 0, equity: 0, done: true, why: 'Already covered by the investments linked to it.' }); continue }
-    stops.push({ key: `g${g.id}`, title: g.name, amount, equity: Math.round(amount * Math.min(cap, shareFor(y, g.plan.must)) / 10000) * 100, href: '#/goals', why: `${g.plan.must ? 'Must have' : 'Good to have'}, ${g.plan.year}. ${amount >= needed ? 'Gets everything it needs' : amount ? `Needs ${needed.toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })}, so this is part of it` : 'Nothing left for it yet'}.` })
+    stops.push({ key: `g${g.id}`, title: g.name, amount, equity: Math.round(amount * shareFor(y, g.plan.must) / 10000) * 100, href: '#/goals', why: `${g.plan.must ? 'Must have' : 'Good to have'}, ${g.plan.year}. ${amount >= needed ? 'Gets everything it needs' : amount ? `Needs ${needed.toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })}, so this is part of it` : 'Nothing left for it yet'}.` })
     left -= amount
   }
   const loan = propertiesOf(p).filter(o => o.c.loan > 0 && o.x.irate >= 9).sort((a, b) => b.x.irate - a.x.irate)[0]
   if (left > 0) stops.push(loan
     ? { key: 'loan', title: `Pay extra on the loan for ${loan.h.name}`, amount: left, equity: 0, why: `At ${loan.x.irate}% interest, this saves about as much as shares may earn, without the risk. Check for charges first.` }
-    : { key: 'long', title: goals.length ? 'Long-term wealth' : 'Long-term wealth, no goal yet', amount: left, equity: Math.round(left * Math.min(cap, 60) / 10000) * 100, href: '#/goals', why: goals.length ? 'What remains after your goals. Leave it for 10 years or more.' : 'Set a goal and this money gets a purpose. Until then, leave it for 10 years or more.' })
+    : { key: 'long', title: goals.length ? 'Long-term wealth' : 'Long-term wealth, no goal yet', amount: left, equity: Math.round(left * longTermShare() / 10000) * 100, href: '#/goals', why: goals.length ? 'What remains after your goals. Leave it for 10 years or more.' : 'Set a goal and this money gets a purpose. Until then, leave it for 10 years or more.' })
   const health = sum(p.policies.filter(x => !x.is_sample), healthCover)
   return { free, stops, equity: sum(stops, x => x.equity), safe: sum(stops, x => x.amount - x.equity), have, months, health, spare: Math.max(0, have - s.spent * 12) }
 }
