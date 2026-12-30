@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 
 export const NAV: [string, string, ReactNode][] = [
+  ['risk', 'Risk profile', <path d="M4 18a8 8 0 1 1 16 0M12 18l4-6" />],
+  ['invest', 'Where to invest', <path d="M12 20V5M6 11l6-6 6 6" />],
   ['overview', 'Overview', <path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />],
   ['expenses', 'Expenses', <><path d="M7 4v14M3.5 7.500 7 4l3.500 3.500" /><path d="M17 20V6m-3.500 10.500L17 20l3.500-3.500" /></>],
   ['goals', 'Goals', <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></>],
@@ -25,3 +27,9 @@ export const Icon = ({ name, size = 18 }: { name: string; size?: number }) =>
 export const Brand = () => <div className="brand">ALPHAS
   <svg width="56" height="28" viewBox="0 0 56 28" fill="none" aria-hidden="true"><clipPath id="climb"><rect y="-6" width="50" height="40" /></clipPath>
     <g clipPath="url(#climb)"><path d="M-30,34L-21,27L-14,30L-4,22L1,25L10,20L19,13L26,16L36,8L41,11L50,6L59,-1L66,2L76,-6L81,-3L90,-8L99,-15L106,-12L116,-20L121,-17" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></g><circle cx="50" cy="6" r="2.6" fill="currentColor" /></svg></div>
+
+export const GROUPS: [string, string[]][] = [
+  ['Home', ['overview']], ['Money', ['expenses', 'bank']], ['Plan', ['risk', 'goals', 'invest']],
+  ['Investments', ['equity', 'mutual-funds', 'fixed-deposits', 'ppf', 'property', 'opportunities']],
+  ['Protection', ['insurance']], ['Reports and tax', ['reports', 'capital-gains']], ['Settings', ['import', 'manage']],
+]

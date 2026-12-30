@@ -1,7 +1,9 @@
+import { allInPlace, essentialsOf, ProtectFirst } from './protect'
+import { profileOf } from './riskProfile'
 import { useEffect, useRef, useState } from 'react'
 import setup from '../supabase/migrations/20261228130000_cashflow.sql?raw'
 import {
-  ALL, booksOf, deleteFlows, EARN, importFlows, INVEST, moveFlows, NEEDS, ONCE, repeating, routeOf, sheetOf, sortOf, sortRows, typeFlow, UNSORTED, WANTS, wording, type Books, type Flow, type Sheet,
+  ALL, booksOf, deleteFlows, EARN, importFlows, INVEST, moveFlows, NEEDS, ONCE, repeating, sheetOf, sortOf, sortRows, typeFlow, UNSORTED, WANTS, wording, type Books, type Flow, type Sheet,
 } from './cash'
 import { readStatement, type Statement } from './cashParse'
 import { fullDay, localToday, rupees, short, sqlEditor, sum, type Portfolio } from './data'
@@ -183,8 +185,11 @@ function TypePicker({ value, label, types, onPick }: { value: string; label: str
     {group('Needs', NEEDS)}{group('Other spending', [...WANTS, ...extra, ONCE])}{group('Income', EARN)}{group('Not spending', [INVEST, 'Own transfers'])}<option value="+">New type…</option></select>
 }
 
+let cuts: Record<string, number> = {}
+const savingOf = (avg: Sheet) => sum(avg.spend.filter(l => !NEEDS.includes(l.category) && l.category !== UNSORTED && l.category !== 'Credit card bill' && l.amount >= 500), l => l.amount * (cuts[l.category] ?? 0) / 100)
+
 export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<void> }) {
-  const [view, setView] = useState('avg'), [open, setOpen] = useState(''), [cut, setCut] = useState<Record<string, number>>({}), [copied, setCopied] = useState(''), [note, setNote] = useState<{ t: 'ok' | 'error'; msg: string } | null>(null), [busy, setBusy] = useState(false)
+  const [view, setView] = useState('avg'), [open, setOpen] = useState(''), [cut, setCut] = useState<Record<string, number>>(cuts), [copied, setCopied] = useState(''), [note, setNote] = useState<{ t: 'ok' | 'error'; msg: string } | null>(null), [busy, setBusy] = useState(false)
   const list = useRef<HTMLElement>(null)
   if (!p.flowsReady) return <div className="stack"><section className="card"><h2>One quick setup, then this page is ready</h2><p className="sub">Your database needs a place to keep income and expenses. Nothing you already have changes.</p>
     <ol style={{ fontSize: 14 }}><li style={{ marginBottom: 12 }}><button className="btn primary" onClick={() => void navigator.clipboard.writeText(setup).then(() => setCopied('Copied.'), () => setCopied('Copying was blocked. Open "See the setup text" below and copy it by hand.'))}>Copy the setup text</button> <span role="status" className="small">{copied}</span></li>
@@ -210,7 +215,7 @@ export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
   const saving = sum(wants, l => l.amount * (cut[l.category] ?? 0) / 100), subs = repeating(b)
   const last = b.full.at(-1)!, others = b.full.slice(0, -1), rises = others.length < 2 ? [] : (() => { const now = sheetOf(b, [last]), was = sheetOf(b, others); return now.spend.flatMap(l => { const w = was.spend.find(v => v.category === l.category)?.amount ?? 0; return l.category !== UNSORTED && w > 0 && l.amount > w * 1.25 && l.amount - w > 1000 ? [{ c: l.category, now: l.amount, w }] : [] }).sort((x, y) => (y.now - y.w) - (x.now - x.w)).slice(0, 3) })()
   const fees = avg.spend.find(l => l.category === 'Bank charges')?.amount ?? 0
-  const needs = sum(avg.spend.filter(l => NEEDS.includes(l.category)), l => l.amount), r = routeOf(p, avg, saving)
+  const needs = sum(avg.spend.filter(l => NEEDS.includes(l.category)), l => l.amount)
   const grown = saving * 12 * (((1.08 ** 10) - 1) / 0.08)
   const kpi = (l: string, v: string, t: string, first = false, tone = '') => <div className={`kpi${first ? ' first' : ''}`}><div><div>{l}</div><div className={`big ${tone}`}>{v}</div><div>{t}</div></div></div>
   const guide = (l: string, v: number, g: string) => <div><span>{l}<span className="small"> · guide {g}</span></span><span className="track3"><i style={{ width: `${Math.max(0, Math.min(100, v))}%` }} /></span><b className="r">{v}%</b></div>
@@ -243,7 +248,7 @@ export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
 
     <div className="cols">
       <section className="card half"><h2>What you can save</h2><p className="sub">Try small cuts. The plan below updates as you choose.</p>
-        {wants.length ? <div className="cuts">{wants.slice(0, 6).map(l => <div key={l.category}><span>{l.category}<span className="small"> · {rupees(Math.round(l.amount))} a month</span></span><select className="typebox" aria-label={`Cut ${l.category}`} value={cut[l.category] ?? 0} onChange={e => setCut({ ...cut, [l.category]: +e.target.value })}>{[0, 10, 20, 30, 50].map(v => <option key={v} value={v}>{v ? `Cut ${v}%, save ${rupees(Math.round(l.amount * v / 100))}` : 'No cut'}</option>)}</select></div>)}</div> : <p className="empty">Nothing stands out yet. Sort your payments, and flexible costs such as shopping and eating out appear here.</p>}
+        {wants.length ? <div className="cuts">{wants.slice(0, 6).map(l => <div key={l.category}><span>{l.category}<span className="small"> · {rupees(Math.round(l.amount))} a month</span></span><select className="typebox" aria-label={`Cut ${l.category}`} value={cut[l.category] ?? 0} onChange={e => setCut(cuts = { ...cut, [l.category]: +e.target.value })}>{[0, 10, 20, 30, 50].map(v => <option key={v} value={v}>{v ? `Cut ${v}%, save ${rupees(Math.round(l.amount * v / 100))}` : 'No cut'}</option>)}</select></div>)}</div> : <p className="empty">Nothing stands out yet. Sort your payments, and flexible costs such as shopping and eating out appear here.</p>}
         {saving > 0 && <div className="flow"><div><span className="small">Extra each month</span><div className="big hot">{rupees(Math.round(saving))}</div></div><div><span className="small">Invested for 10 years at 8%</span><div className="big">{short(grown)}</div></div></div>}
         {rises.length + (fees >= 50 ? 1 : 0) + subs.length > 0 && <div className="lines" style={{ marginTop: 16 }}>
           {rises.map(v => <div key={v.c}><span>{v.c} went up in {monthName(last, false)}<span className="small">{rupees(Math.round(v.now))}, usually {rupees(Math.round(v.w))}</span></span><b>+{rupees(Math.round(v.now - v.w))}</b></div>)}
@@ -254,6 +259,21 @@ export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
         <p className="small" style={{ marginTop: 14 }}>Needs are rent, EMIs, groceries, petrol, bills, health, insurance, education and taxes. If you earn more, aim to save well above 20%.</p></section>
     </div>
 
+    <div><a className="btn primary" href="#/invest">See where to invest what is left</a></div>
+
+    {b.months.length > 1 && <section className="card"><h2>Month by month</h2><div className="scroll years" tabIndex={0} role="region" aria-label="Month by month"><table className="ledger"><thead><tr><th>Month</th><th>Money in</th><th>Spent</th><th>Invested</th><th>Left over</th><th>Saved</th></tr></thead><tbody>{[...b.months].reverse().map(m => { const v = sheetOf(b, [m]); return <tr key={m}><th>{monthName(m)}{!b.full.includes(m) && b.months.indexOf(m) >= b.months.indexOf(b.full[0]) && <div className="small">Part of the month</div>}</th><td>{money(v.earned)}</td><td>{money(v.spent)}</td><td>{money(v.invested)}</td><td className={v.left < 0 ? 'down' : ''}>{money(v.left)}</td><td>{v.earned > 0 ? `${Math.round((v.earned - v.spent) / v.earned * 100)}%` : '—'}</td></tr> })}</tbody></table></div></section>}
+    {add}
+  </div>
+}
+
+export function InvestPage({ p, reload }: { p: Portfolio; reload: () => Promise<void> }) {
+  const b: Books = booksOf(p.flows), avg = sheetOf(b, b.full), saving = savingOf(avg), { route: r, items } = essentialsOf(p, avg, saving)
+  const profile = profileOf(p.profile.risk)
+  const [tab, setTab] = useState<'protect' | 'plan'>(allInPlace(items) ? 'plan' : 'protect')
+  return <div className="stack">
+    <div className="ranges" role="group" aria-label="View">{([['protect', '1. Protect first'], ['plan', '2. Investment plan']] as const).map(([v, l]) => <button key={v} aria-pressed={tab === v} onClick={() => setTab(v)}>{l}</button>)}</div>
+    {tab === 'protect' ? <ProtectFirst p={p} avg={avg} extra={saving} reload={reload} /> : <>
+      <p className="sub">{profile ? `Follows your ${profile.name} profile: up to ${profile.equity}% in equity.` : 'No risk profile saved yet.'} <a className="more" href="#/risk">{profile ? 'Change' : 'Set it'}</a></p>
     <section className="card"><h2>Where to invest what is left</h2>
       {avg.earned <= 0 ? <p className="empty">Add your income first. Then this shows how much you can invest each month and where.</p> : r.free <= 0 ? <p className="empty">You spend {rupees(Math.round(avg.spent - avg.earned))} a month more than comes in, so any SIP is being paid from your savings. Start with the cuts above, then come back to this plan.</p> : <>
         <p className="sub">You can invest about {rupees(r.free)} a month{saving > 0 ? ', with your cuts' : ''}. You invest {rupees(Math.max(0, Math.round(avg.invested)))} now{avg.invested > r.free * 1.02 ? ', which is more than your income leaves, so part of it comes from savings.' : r.free - avg.invested > 500 ? `, so ${rupees(Math.round(r.free - Math.max(0, avg.invested)))} more could be put to work.` : '. That is about right.'}</p>
@@ -262,8 +282,6 @@ export function CashPage({ p, reload }: { p: Portfolio; reload: () => Promise<vo
       {r.spare > 100000 && avg.spent > 0 && <div className="note" style={{ marginTop: 10 }}><b className="k">Idle money</b><span>You have about {short(r.spare)} in the bank and FDs beyond a full year of spending. It could work harder if you link it to a goal.</span></div>}
       {!r.health && <div className="note warn" style={{ marginTop: 10 }}><b className="k">Check first</b><span>No health cover is saved here. One hospital stay can undo years of investing. <a className="more" href="#/insurance">Open insurance</a></span></div>}
       <p className="small" style={{ marginTop: 14 }}>A planning tool, not professional advice. It suggests a type of investment, not which fund or share to buy.</p></section>
-
-    {b.months.length > 1 && <section className="card"><h2>Month by month</h2><div className="scroll years" tabIndex={0} role="region" aria-label="Month by month"><table className="ledger"><thead><tr><th>Month</th><th>Money in</th><th>Spent</th><th>Invested</th><th>Left over</th><th>Saved</th></tr></thead><tbody>{[...b.months].reverse().map(m => { const v = sheetOf(b, [m]); return <tr key={m}><th>{monthName(m)}{!b.full.includes(m) && b.months.indexOf(m) >= b.months.indexOf(b.full[0]) && <div className="small">Part of the month</div>}</th><td>{money(v.earned)}</td><td>{money(v.spent)}</td><td>{money(v.invested)}</td><td className={v.left < 0 ? 'down' : ''}>{money(v.left)}</td><td>{v.earned > 0 ? `${Math.round((v.earned - v.spent) / v.earned * 100)}%` : '—'}</td></tr> })}</tbody></table></div></section>}
-    {add}
+    </>}
   </div>
 }

@@ -42,7 +42,10 @@ export type Portfolio = {
   trades: Trade[]; tradesReady: boolean
   /** Money in and out. flowsReady is false until the cashflow table exists in the database. */
   flows: Flow[]; flowsReady: boolean
+  /** Risk answers and "Also check" ticks. profileReady is false until the plan_profile table exists. */
+  profile: Profile; profileReady: boolean
 }
+export type Profile = { risk: number[] | null; checks: Record<string, boolean> }
 
 export async function loadPortfolio(): Promise<Portfolio> {
   const db = supabase!
@@ -58,15 +61,17 @@ export async function loadPortfolio(): Promise<Portfolio> {
   }
   // Tables added after the first setup may not be there yet.
   const later = <T,>(table: string) => all<T>(table, 'id').catch((e: { code?: string }) => { if (e.code === 'PGRST205' || e.code === '42P01') return null; throw e })
+  const profiles = all<Profile>('plan_profile', 'user_id').catch((e: { code?: string }) => { if (e.code === 'PGRST205' || e.code === '42P01') return null; throw e })
   const [holdings, sales, points, periods, policies, goals, reminders, stats, imports, trades, flows] = await Promise.all([
     all<Holding>('holdings', 'id'), all<Sale>('sales', 'id'), all<Point>('net_worth_points', 'on_date'),
     all<Period>('period_reports', 'id'), all<Policy>('policies', 'id'), all<Goal>('goals', 'id'),
     all<Reminder>('reminders', 'id'), all<Stats>('portfolio_stats', 'user_id'), all<ImportLog>('imports', 'id', false),
     later<Trade>('trades'), later<Flow>('cashflow'),
   ])
+  const saved = await profiles
   periods.sort((a, b) => a.starts_on.localeCompare(b.starts_on))
   reminders.sort((a, b) => a.due_on.localeCompare(b.due_on))
-  return { holdings, sales, points, periods, policies: policies.map(readPolicy), goals, reminders, stats: stats[0] ?? null, imports, trades: trades ?? [], tradesReady: trades !== null, flows: (flows ?? []).map(f => ({ ...f, amount: Number(f.amount) })), flowsReady: flows !== null }
+  return { holdings, sales, points, periods, policies: policies.map(readPolicy), goals, reminders, stats: stats[0] ?? null, imports, trades: trades ?? [], tradesReady: trades !== null, flows: (flows ?? []).map(f => ({ ...f, amount: Number(f.amount) })), flowsReady: flows !== null, profile: { risk: saved?.[0]?.risk ?? null, checks: saved?.[0]?.checks ?? {} }, profileReady: saved !== null }
 }
 
 // ---------- Changes ----------
@@ -74,6 +79,12 @@ export async function loadPortfolio(): Promise<Portfolio> {
 
 type Reply = { error: { message: string } | null }
 export const check = ({ error }: Reply) => { if (error) throw new Error(error.message) }
+/** Only the fields given are changed; the rest of the row stays. */
+export async function saveProfile(part: Partial<Profile>) {
+  const { data, error } = await supabase!.auth.getUser()
+  if (error) throw new Error(error.message)
+  check(await supabase!.from('plan_profile').upsert({ user_id: data.user.id, ...part, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }))
+}
 const utcToday = () => new Date().toISOString().slice(0, 10) // the date the database uses for imports
 const fyStart = (fy: number) => `${fy}-04-01`
 

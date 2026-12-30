@@ -5,19 +5,22 @@ import { asOf, day, fullDay, fyLabel, fyOf, growDeposits, loadPortfolio, supabas
 import { CapitalGains, ImportPage, Opportunities, Overview, Reports } from './pages'
 import { InsurancePage, PpfPage } from './accounts'
 import { BankPage, DepositsPage } from './bank'
-import { CashPage } from './cashPage'
+import { CashPage, InvestPage } from './cashPage'
 import { GoalsPage } from './goals'
 import { joinFolios } from './history'
 import { HoldingDetail, HoldingsPage } from './holdings'
 import { PropertyDetail, propertyLine, PropertyPage } from './property'
 import { propertyOf } from './propertyData'
 import { ManagePage } from './manage'
-import { Brand, Icon, NAV } from './icons'
+import { RiskPage } from './risk'
+import { Brand, GROUPS, Icon, NAV } from './icons'
 import './styles.css'
 
 const PAGES: Record<string, { title: string; sub: string; view: (p: Portfolio, reload: () => Promise<void>) => ReactNode }> = {
   'overview': { title: 'Wealth overview', sub: 'Equity, mutual funds, property, bank, FDs, PPF and insurance in one place.', view: p => <Overview p={p} /> },
   'expenses': { title: 'Income and expenses', sub: 'What comes in, what goes out, and where the rest should be invested.', view: (p, reload) => <CashPage p={p} reload={reload} /> },
+  'risk': { title: 'Risk profile', sub: 'Five questions that set how much of your money may go into equity.', view: (p, reload) => <RiskPage p={p} reload={reload} /> },
+  'invest': { title: 'Where to invest', sub: 'Protect your family first, then your goals, then the long term.', view: (p, reload) => <InvestPage p={p} reload={reload} /> },
   'goals': { title: 'Goals', sub: 'What you are saving for, how far you have come and what to do next.', view: (p, reload) => <GoalsPage p={p} reload={reload} /> },
   'equity': { title: 'Equity', sub: 'Every stock you hold. Tap one for its full history.', view: p => <HoldingsPage key="stock" p={p} cls="stock" /> },
   'mutual-funds': { title: 'Mutual funds', sub: 'Every fund you hold. Tap one for each instalment.', view: p => <HoldingsPage key="mutual_fund" p={p} cls="mutual_fund" /> },
@@ -37,6 +40,7 @@ const readRoute = () => location.hash.replace(/^#\/?/, '') || 'overview'
 
 function Shell() {
   const [route, setRoute] = useState(readRoute)
+  const [menu, setMenu] = useState(false)
   const [stored, setPortfolio] = useState<Portfolio | null>(null)
   const portfolio = useMemo(() => stored && joinFolios(stored), [stored])
   const [error, setError] = useState('')
@@ -100,13 +104,14 @@ function Shell() {
 
   return (
     <div className="app">
-      <nav aria-label="Main">
+      <nav aria-label="Main" className={menu ? 'open' : ''}>
         <Brand />
-        {NAV.map(([to, label]) => (
-          <a key={to} href={`#/${to}`} aria-current={pageId === to ? 'page' : undefined}>
-            <Icon name={to} />{label}
+        <button className="btn menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{menu ? 'Close' : 'Menu'}</button>
+        {GROUPS.map(([group, ids]) => <div className="group" key={group}><span>{group}</span>{ids.map(to => (
+          <a key={to} href={`#/${to}`} aria-current={pageId === to ? 'page' : undefined} onClick={() => setMenu(false)}>
+            <Icon name={to} />{NAV.find(n => n[0] === to)![1]}
           </a>
-        ))}
+        ))}</div>)}
         <div className="fill" />
         <div className="importbox">
           <h2>Statement imports</h2>
@@ -124,7 +129,7 @@ function Shell() {
           </div>
         </header>
         {error && <p className="error" role="alert">{error}</p>}
-        {empty && !['import', 'manage', 'opportunities', 'ppf', 'property', 'bank', 'fixed-deposits', 'insurance', 'equity', 'mutual-funds', 'goals', 'expenses'].includes(pageId)
+        {empty && !['import', 'manage', 'opportunities', 'ppf', 'property', 'bank', 'fixed-deposits', 'insurance', 'equity', 'mutual-funds', 'goals', 'expenses', 'risk', 'invest'].includes(pageId)
           ? <section className="card stack">
               <h2>No holdings yet</h2>
               <p>Import a statement to see your own numbers, or load the sample portfolio to look around first.</p>
